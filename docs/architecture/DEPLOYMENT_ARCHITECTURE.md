@@ -45,14 +45,18 @@ services:
 ### 4a. Staging as built in Terraform (2026-11-30, **not yet applied**)
 `infra/terraform/envs/staging` implements this section with these staging-specific choices (details,
 costs and runbook in `infra/terraform/README.md`):
-* 2 AZs, **single NAT gateway**, S3 gateway endpoint, no interface endpoints; data subnets without internet route.
-* ALB + ACM + Route 53 (`app.` → web, `auth.` → Keycloak) + AWS WAF; **no CloudFront** yet. The API is not
+* **Low-cost, disposable profile by default** (AWS credit budget ~100 USD; `infra/terraform/STAGING_READINESS.md` §8):
+  staging exists only for verification windows and is torn down with the `destroy-staging` workflow.
+* 2 AZs, S3 gateway endpoint, no interface endpoints; data subnets without internet route. Default
+  `task_networking = "public"`: **no NAT gateway**, ECS tasks in the public subnets with public IPv4s
+  (security groups admit no internet traffic to tasks); `"nat"` restores private tasks + single NAT.
+* ALB + ACM + Route 53 (`app.` → web, `auth.` → Keycloak) + AWS WAF (off by default in staging, `enable_waf`); **no CloudFront** yet. The API is not
   routed on the ALB; web reaches it through **ECS Service Connect** (`http://api:8000`).
-* ECS Fargate services web, api, worker (**Fargate Spot**), Keycloak 26.8.2; one-off tasks `migrate` and
+* ECS Fargate services web, api, worker, Keycloak 26.8.2 (all **Fargate Spot** by default, small sizes); one-off tasks `migrate` and
   `db-bootstrap`. Images from ECR (immutable tags = git SHA); base images from **ECR Public** mirrors.
-* RDS PostgreSQL 17 **single-AZ** `db.t4g.small`; ElastiCache **Valkey 8** single node; S3 `assets`/`raw`.
+* RDS PostgreSQL 17 **single-AZ** `db.t4g.micro`; ElastiCache **Valkey 8** single node; S3 `assets`/`raw`.
 * KMS `data` + `credentials` keys; Secrets Manager with ephemeral, write-only generated values.
-* CloudWatch logs/alarms → SNS → e-mail; AWS Budget; GitHub OIDC roles (plan / apply / deploy).
+* CloudWatch logs/alarms → SNS → e-mail; account-wide AWS Budget (gross of credits); GitHub OIDC roles (plan / apply / deploy).
 
 ### 4b. Target production topology
 

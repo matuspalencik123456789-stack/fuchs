@@ -16,6 +16,12 @@ variable "az_count" {
   }
 }
 
+variable "nat_gateway" {
+  description = "false = no NAT gateway: the private tier has no internet route (cheapest; workloads needing egress must use the public subnets)."
+  type        = bool
+  default     = true
+}
+
 variable "single_nat_gateway" {
   type    = bool
   default = true

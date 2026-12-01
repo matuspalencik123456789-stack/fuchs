@@ -3,7 +3,8 @@ module "network" {
   name                     = local.name
   cidr                     = "10.40.0.0/16"
   az_count                 = 2
-  single_nat_gateway       = true # staging cost trade-off: one NAT gateway (~30 USD/month + traffic)
+  nat_gateway              = var.task_networking == "nat"
+  single_nat_gateway       = true # staging cost trade-off: one NAT gateway (~40 USD/month + traffic)
   logs_kms_key_arn         = aws_kms_key.data.arn
   iam_path                 = local.iam_path
   permissions_boundary_arn = local.permissions_boundary_arn
@@ -13,6 +14,9 @@ module "network" {
 # Least-privilege, reference-based rules. Port 443 egress to the internet is needed for
 # ECR, Secrets Manager, CloudWatch Logs and (from M1) model providers — no interface
 # endpoints in staging to keep cost down (~7 USD/month per endpoint per AZ).
+# With task_networking = "public" the tasks have public IPv4 addresses: these rules are then
+# the ONLY inbound control, and none of them allows traffic from the internet to a task
+# (internet -> ALB only; ALB -> web/keycloak; tier-to-tier by security-group reference).
 locals {
   security_groups = ["alb", "web", "api", "worker", "keycloak", "jobs", "db", "cache"]
 }

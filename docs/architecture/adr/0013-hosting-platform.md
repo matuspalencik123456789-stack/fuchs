@@ -34,4 +34,8 @@ Terraform (`infra/terraform/`), authenticated from GitHub Actions via OIDC role 
 * − Vendor-specific IaC; moving clouds would mean rewriting `infra/terraform` (not the application).
 * − Single NAT gateway and single-AZ RDS in staging are cost trade-offs; production must use Multi-AZ RDS,
   ≥ 2 tasks per service and one NAT per AZ (infra/terraform/README.md "Known gaps").
+* − 2026-12-01: with a ~100 USD AWS credit as the total budget, staging defaults to a low-cost,
+  disposable profile (no NAT — tasks with public IPs behind security groups, no WAF, Fargate Spot,
+  `db.t4g.micro`) and is destroyed between verification windows. Production keeps the private-subnet
+  topology of DEPLOYMENT_ARCHITECTURE.md §4b (infra/terraform/STAGING_READINESS.md §8).
 * Status of the staging stack: **written and statically verified, not applied** (no account access yet).

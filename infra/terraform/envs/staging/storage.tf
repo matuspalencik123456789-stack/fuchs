@@ -9,6 +9,8 @@ locals {
 resource "aws_s3_bucket" "this" {
   for_each = local.buckets
   bucket   = "${local.name}-${each.key}-${local.account_id}"
+  # Disposable staging holds no real data (Q-08): let destroy empty the buckets.
+  force_destroy = var.disposable
 }
 
 resource "aws_s3_bucket_public_access_block" "this" {

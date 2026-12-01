@@ -69,14 +69,21 @@ resource "aws_route_table_association" "public" {
 }
 
 # Cost: one NAT gateway for staging (single-AZ egress SPOF accepted); one per AZ in production.
+# nat_gateway = false: no NAT at all (~40 USD/month saved) — the private tier then has NO
+# internet route, so workloads that need egress must run in the public subnets (see
+# envs/staging task_networking).
+locals {
+  nat_count = var.nat_gateway ? (var.single_nat_gateway ? 1 : var.az_count) : 0
+}
+
 resource "aws_eip" "nat" {
-  count  = var.single_nat_gateway ? 1 : var.az_count
+  count  = local.nat_count
   domain = "vpc"
   tags   = { Name = "${var.name}-nat-${count.index}" }
 }
 
 resource "aws_nat_gateway" "this" {
-  count         = var.single_nat_gateway ? 1 : var.az_count
+  count         = local.nat_count
   allocation_id = aws_eip.nat[count.index].id
   subnet_id     = aws_subnet.public[count.index].id
   tags          = { Name = "${var.name}-nat-${count.index}" }
@@ -86,9 +93,15 @@ resource "aws_nat_gateway" "this" {
 resource "aws_route_table" "private" {
   count  = var.az_count
   vpc_id = aws_vpc.this.id
-  route {
-    cidr_block     = "0.0.0.0/0"
-    nat_gateway_id = aws_nat_gateway.this[var.single_nat_gateway ? 0 : count.index].id
+  # No route blocks = Terraform does not manage this table's routes: switching an EXISTING
+  # environment from NAT to NAT-less leaves a blackhole default route (harmless — no task runs
+  # here then — but remove it by hand for a clean table).
+  dynamic "route" {
+    for_each = var.nat_gateway ? [1] : []
+    content {
+      cidr_block     = "0.0.0.0/0"
+      nat_gateway_id = aws_nat_gateway.this[var.single_nat_gateway ? 0 : count.index].id
+    }
   }
   tags = { Name = "${var.name}-private-${count.index}" }
 }
@@ -111,14 +124,15 @@ resource "aws_route_table_association" "data" {
   route_table_id = aws_route_table.data.id
 }
 
-# Free gateway endpoint: S3 traffic (assets, ECR layers) bypasses the NAT gateway.
+# Free gateway endpoint: S3 traffic (assets, ECR layers) stays on the AWS network — bypasses
+# the NAT gateway (private tier) and the internet gateway (public tier, NAT-less mode).
 data "aws_region" "current" {}
 
 resource "aws_vpc_endpoint" "s3" {
   vpc_id            = aws_vpc.this.id
   service_name      = "com.amazonaws.${data.aws_region.current.region}.s3"
   vpc_endpoint_type = "Gateway"
-  route_table_ids   = aws_route_table.private[*].id
+  route_table_ids   = concat(aws_route_table.private[*].id, [aws_route_table.public.id])
   tags              = { Name = "${var.name}-s3" }
 }
 

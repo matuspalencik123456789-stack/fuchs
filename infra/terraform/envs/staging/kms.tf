@@ -39,7 +39,7 @@ data "aws_iam_policy_document" "data_key" {
 resource "aws_kms_key" "data" {
   description             = "${local.name} data at rest"
   enable_key_rotation     = true
-  deletion_window_in_days = 30
+  deletion_window_in_days = var.disposable ? 7 : 30
   policy                  = data.aws_iam_policy_document.data_key.json
 }
 
@@ -51,7 +51,7 @@ resource "aws_kms_alias" "data" {
 resource "aws_kms_key" "credentials" {
   description             = "${local.name} ad-platform credential envelope encryption"
   enable_key_rotation     = true
-  deletion_window_in_days = 30
+  deletion_window_in_days = var.disposable ? 7 : 30
 }
 
 resource "aws_kms_alias" "credentials" {

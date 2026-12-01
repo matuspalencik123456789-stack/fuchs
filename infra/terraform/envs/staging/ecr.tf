@@ -6,6 +6,7 @@ resource "aws_ecr_repository" "this" {
   for_each             = toset(local.repositories)
   name                 = "adpilot/${each.key}"
   image_tag_mutability = "IMMUTABLE" # a tag (git SHA) always means the same image
+  force_delete         = var.disposable
   image_scanning_configuration {
     scan_on_push = true
   }

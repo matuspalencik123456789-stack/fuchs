@@ -110,6 +110,12 @@ variable "service_connect_server" {
   default     = null
 }
 
+variable "assign_public_ip" {
+  description = "Public IPv4 on the task ENI (only for public subnets without NAT). Ingress is still limited by the security groups."
+  type        = bool
+  default     = false
+}
+
 variable "capacity_provider" {
   type    = string
   default = "FARGATE"

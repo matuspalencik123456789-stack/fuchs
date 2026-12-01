@@ -153,23 +153,32 @@ resource "aws_cloudwatch_metric_alarm" "queue" {
   ok_actions          = local.alarm_actions
 }
 
+# Account-wide on purpose: the AWS account is dedicated to ADPILOT staging and its spend limit is
+# an account-wide credit balance. A tag filter would silently see nothing until the
+# `Environment` cost-allocation tag is activated in Billing (and never sees untagged spend such
+# as data transfer). Credits/refunds are NOT netted out — otherwise a credit-funded account
+# shows ~0 USD and the alerts never fire.
 resource "aws_budgets_budget" "monthly" {
   name         = "${local.name}-monthly"
   budget_type  = "COST"
   limit_amount = tostring(var.monthly_budget_usd)
   limit_unit   = "USD"
   time_unit    = "MONTHLY"
-  cost_filter {
-    name   = "TagKeyValue"
-    values = ["user:Environment$${var.environment}"]
+  cost_types {
+    include_credit = false
+    include_refund = false
   }
   dynamic "notification" {
-    for_each = var.alarm_email == "" ? [] : [80, 100]
+    for_each = var.alarm_email == "" ? {} : {
+      actual_50    = { threshold = 50, type = "ACTUAL" }
+      actual_80    = { threshold = 80, type = "ACTUAL" }
+      forecast_100 = { threshold = 100, type = "FORECASTED" }
+    }
     content {
       comparison_operator        = "GREATER_THAN"
-      threshold                  = notification.value
+      threshold                  = notification.value.threshold
       threshold_type             = "PERCENTAGE"
-      notification_type          = notification.value == 100 ? "FORECASTED" : "ACTUAL"
+      notification_type          = notification.value.type
       subscriber_email_addresses = [var.alarm_email]
     }
   }

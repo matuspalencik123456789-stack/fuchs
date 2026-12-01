@@ -53,10 +53,11 @@ locals {
 }
 
 resource "aws_secretsmanager_secret" "this" {
-  for_each                = toset(concat(local.generated_secrets, local.manual_secrets))
-  name                    = "${local.name}/${each.key}"
-  kms_key_id              = aws_kms_key.data.arn
-  recovery_window_in_days = 7
+  for_each   = toset(concat(local.generated_secrets, local.manual_secrets))
+  name       = "${local.name}/${each.key}"
+  kms_key_id = aws_kms_key.data.arn
+  # 0 = deleted immediately on destroy, so a re-created disposable staging can reuse the names.
+  recovery_window_in_days = var.disposable ? 0 : 7
 }
 
 resource "aws_secretsmanager_secret_version" "db_app" {
