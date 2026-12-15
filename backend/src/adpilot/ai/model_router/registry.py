@@ -37,6 +37,7 @@ class Capability(StrEnum):
     JSON_SCHEMA = "json_schema"
     EMBEDDINGS = "embeddings"
     IMAGE_GENERATION = "image_generation"
+    REASONING = "reasoning"  # OpenAI: reasoning items are requested and carried between turns
 
 
 class _Strict(BaseModel):
@@ -140,6 +141,12 @@ class Registry(_Strict):
             if spec.id == model_id:
                 return spec
         raise KeyError(model_id)
+
+    def models_with(self, provider: str, capability: Capability) -> frozenset[str]:
+        """Bare model names (without the provider prefix) of `provider` that have `capability`."""
+        return frozenset(
+            m.id.split("/", 1)[1] for m in self.models if m.provider == provider and capability in m.capabilities
+        )
 
     def candidates(self, task: str) -> tuple[str, ...]:
         tc = self.task_classes[task]

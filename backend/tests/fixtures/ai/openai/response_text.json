@@ -1,0 +1,19 @@
+{
+  "content": {
+    "parts": [
+      {
+        "text": "Hi."
+      }
+    ],
+    "role": "model"
+  },
+  "finish_reason": "STOP",
+  "model_version": "gpt-test",
+  "turn_complete": true,
+  "usage_metadata": {
+    "cached_content_token_count": 1024,
+    "candidates_token_count": 80,
+    "prompt_token_count": 1200,
+    "total_token_count": 1280
+  }
+}

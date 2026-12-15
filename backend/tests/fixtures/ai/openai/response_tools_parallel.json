@@ -1,0 +1,33 @@
+{
+  "content": {
+    "parts": [
+      {
+        "function_call": {
+          "args": {},
+          "id": "call_A",
+          "name": "get_client_markets"
+        }
+      },
+      {
+        "function_call": {
+          "args": {
+            "q": "bakeries",
+            "region": null
+          },
+          "id": "call_B",
+          "name": "lookup"
+        }
+      }
+    ],
+    "role": "model"
+  },
+  "finish_reason": "STOP",
+  "model_version": "gpt-test",
+  "turn_complete": true,
+  "usage_metadata": {
+    "cached_content_token_count": 0,
+    "candidates_token_count": 20,
+    "prompt_token_count": 100,
+    "total_token_count": 120
+  }
+}

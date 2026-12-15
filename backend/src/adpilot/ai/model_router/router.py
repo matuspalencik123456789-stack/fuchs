@@ -36,6 +36,7 @@ from typing import Protocol
 import structlog
 from google.adk.models.llm_request import LlmRequest
 from google.adk.models.llm_response import LlmResponse
+from google.genai import types
 
 from adpilot.ai.model_router.breaker import BreakerRegistry
 from adpilot.ai.model_router.budget import (
@@ -174,6 +175,21 @@ def required_capabilities(request: LlmRequest) -> frozenset[str]:
     return frozenset(needs)
 
 
+def _max_output_tokens(route: Route, info: CandidateInfo) -> int:
+    """The output cap a call is reserved for — and therefore also sent to the provider."""
+    return route.max_output_tokens or info.max_output_tokens or DEFAULT_MAX_OUTPUT_TOKENS
+
+
+def _cap_output(request: LlmRequest, cap: int) -> LlmRequest:
+    """`request` with `max_output_tokens` ≤ cap. Without this a provider could write more tokens
+    than the spend reservation covered (the fake provider ignores the field; real ones bill it)."""
+    config = request.config
+    if config is not None and config.max_output_tokens is not None and config.max_output_tokens <= cap:
+        return request
+    config = (config or types.GenerateContentConfig()).model_copy(update={"max_output_tokens": cap})
+    return request.model_copy(update={"config": config})
+
+
 _STATUS = {
     AuthError: "auth_error",
     ContextTooLong: "context_too_long",
@@ -223,6 +239,7 @@ class ModelRouter:
             if larger_than is not None and (info.context_window is None or info.context_window <= larger_than):
                 continue
             outgoing, redactions = await self._prepare(task, model_id, previous, provider, request)
+            outgoing = _cap_output(outgoing, _max_output_tokens(route, info))
             breaker = self.breakers.get(model_id)
             if not breaker.allow():
                 await self._emit(self._record(task, model_id, previous, status="circuit_open"))
@@ -343,8 +360,7 @@ class ModelRouter:
             self.run_budget.before_call()
         if info.pricing is None:
             return None
-        max_out = route.max_output_tokens or info.max_output_tokens or DEFAULT_MAX_OUTPUT_TOKENS
-        estimate = info.pricing.cost_micros(estimate_input_tokens(request), max_out)
+        estimate = info.pricing.cost_micros(estimate_input_tokens(request), _max_output_tokens(route, info))
         if estimate == 0:
             return None
         if self.spend is None or self.tenant is None:

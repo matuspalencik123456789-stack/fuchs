@@ -23,13 +23,13 @@ flowchart LR
     L["Usage ledger<br/>(llm_calls, usage_records)"]
     Q --> P --> E --> V --> L
   end
-  E --> OAI["OpenAI SDK"]
+  E --> OAI["OpenAI Responses API<br/>(HTTPS via httpx)"]
   E --> GEM["Google Gen AI SDK<br/>(Gemini API or Vertex AI)"]
   E -. future .-> OTH["Other providers"]
 ```
 
 * ADK integration: implement an ADK `BaseLlm` subclass (`RouterLlm`) that forwards to `model_router.complete(task=…)`. This keeps ADK's agent loop while our router owns provider choice, accounting and limits. ADK's built-in LiteLLM connector is **not** used, to avoid a second routing/accounting layer. *Validation spike in M0 (Q-03): confirm ADK 2.x supports custom `BaseLlm` with tool calling and structured output.*
-* Provider SDKs: official `openai` and `google-genai` Python SDKs, called directly.
+* Provider clients: `google-genai` SDK for Gemini; for OpenAI the Responses API over plain HTTPS with `httpx` (changed from the `openai` SDK on 2026-12-15 — translation works on JSON dicts, error mapping is tested with `httpx.MockTransport`, no SDK release churn; see `spikes/openai-api-choice-2026-12-15.md`, addendum). Either way the router owns retries, timeouts and fallback; clients make exactly one request.
 
 ## 3. Model registry
 

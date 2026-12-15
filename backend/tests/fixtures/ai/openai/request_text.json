@@ -1,0 +1,12 @@
+{
+  "input": [
+    {
+      "content": "Hello",
+      "role": "user"
+    }
+  ],
+  "instructions": "Be brief.\n\nYou are an agent. Your internal name is \"demo\".",
+  "max_output_tokens": 256,
+  "model": "gpt-test",
+  "store": false
+}

@@ -78,6 +78,10 @@ class Settings(BaseSettings):
     # Monthly AI spend limit per organization (USD micros) unless the org has its own
     # (organizations.ai_monthly_spend_limit_micros_usd, operator-set). 0 = priced models refused.
     ai_default_monthly_spend_limit_micros_usd: int = Field(default=0, ge=0)
+    # OpenAI provider (M1 step 5). Unset key = provider not configured (its candidates are skipped).
+    # Calls still need `ai_external_providers` above to allow them (ADR-0020).
+    openai_api_key: SecretStr | None = None
+    openai_base_url: str = "https://api.openai.com/v1"
 
     otel_enabled: bool = False
     otel_exporter_endpoint: str = "http://localhost:4318"

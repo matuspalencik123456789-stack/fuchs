@@ -1,0 +1,95 @@
+{
+  "input": [
+    {
+      "content": "{\"client_name\":\"Fictional Bakery s.r.o.\"}",
+      "role": "user"
+    },
+    {
+      "arguments": "{}",
+      "call_id": "call_1",
+      "name": "get_client_markets",
+      "type": "function_call"
+    },
+    {
+      "arguments": "{\"q\":\"x\",\"limit\":3}",
+      "call_id": "call_2",
+      "name": "lookup",
+      "type": "function_call"
+    },
+    {
+      "call_id": "call_1",
+      "output": "{\"markets\":[\"SK\"]}",
+      "type": "function_call_output"
+    },
+    {
+      "call_id": "call_2",
+      "output": "{\"hits\":[]}",
+      "type": "function_call_output"
+    },
+    {
+      "arguments": "{\"q\":\"y\"}",
+      "call_id": "call_3",
+      "name": "lookup",
+      "type": "function_call"
+    },
+    {
+      "call_id": "call_3",
+      "output": "{\"hits\":[\"h1\"]}",
+      "type": "function_call_output"
+    }
+  ],
+  "instructions": "Be brief.\n\nYou are an agent. Your internal name is \"demo\".",
+  "model": "gpt-test",
+  "parallel_tool_calls": true,
+  "store": false,
+  "tools": [
+    {
+      "description": "Markets where the client advertises.",
+      "name": "get_client_markets",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {},
+        "required": [],
+        "type": "object"
+      },
+      "strict": true,
+      "type": "function"
+    },
+    {
+      "description": "Search something.",
+      "name": "lookup",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "limit": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "q": {
+            "type": "string"
+          },
+          "region": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "q",
+          "limit",
+          "region"
+        ],
+        "type": "object"
+      },
+      "strict": true,
+      "type": "function"
+    }
+  ]
+}

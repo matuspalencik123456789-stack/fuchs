@@ -1,0 +1,47 @@
+{
+  "input": [
+    {
+      "content": "brief please",
+      "role": "user"
+    }
+  ],
+  "instructions": "Be brief.\n\nYou are an agent. Your internal name is \"demo\".",
+  "model": "gpt-test",
+  "store": false,
+  "text": {
+    "format": {
+      "name": "final_answer",
+      "schema": {
+        "additionalProperties": false,
+        "properties": {
+          "focus_markets": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 50,
+            "type": "array"
+          },
+          "open_questions": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 20,
+            "type": "array"
+          },
+          "summary": {
+            "maxLength": 2000,
+            "type": "string"
+          }
+        },
+        "required": [
+          "summary",
+          "focus_markets",
+          "open_questions"
+        ],
+        "type": "object"
+      },
+      "strict": true,
+      "type": "json_schema"
+    }
+  }
+}

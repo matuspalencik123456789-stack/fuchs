@@ -1,6 +1,6 @@
 # Spike: which OpenAI API for the router's OpenAI provider (M1 step 5, investigation)
 
-* **Date**: 2026-12-15 · **Status**: investigation done; implementation not started
+* **Date**: 2026-12-15 · **Status**: investigation done; implemented the same day without a key (§7); live smoke not run yet
 * **Question** (M1_PLAN.md step 5): Responses API or Chat Completions, and which structured-output and
   tool constraints apply? Record findings with links and date; do not rely on memory.
 * **Sources**: official docs pages read on 2026-12-15 (links below) and the type definitions of the
@@ -102,6 +102,58 @@ constraints) or exceeding the limits. This is already the plan's §7 mitigation.
 3. Whether strict function tools and parallel tool calls combine without restrictions for base models
    (only a fine-tuned-model restriction was found).
 4. Default of `parallel_tool_calls` (not stated). Set it explicitly per agent instead of relying on it.
+
+## 7. Implementation addendum (2026-12-15)
+
+Code: `backend/src/adpilot/ai/model_router/providers/openai_responses.py` (pure translation),
+`providers/openai_provider.py` (HTTP), `strict_schema.py` (converter). Tests:
+`tests/unit/test_openai_responses.py` (golden files in `tests/fixtures/ai/openai/`),
+`test_openai_provider.py`, `test_strict_schema.py`; `tests/live/test_openai_live.py` (skipped without a key).
+
+**Change to §1: `httpx` instead of the `openai` SDK.** The translation works on JSON dicts anyway,
+`httpx` is already a dependency, the error mapping is tested by HTTP status with `httpx.MockTransport`,
+and the SDK published 12 releases between 2026-11-26 and 2026-12-14 (PyPI), each a pin to review.
+The SDK's only remaining benefit here is typed models, which the golden tests replace. Reversible:
+only `openai_provider.py` talks HTTP.
+
+**What ADK 2.15 actually sends** (captured locally with a recording `BaseLlm`, not assumed):
+* function calls/responses in the history have **no ids** when ADK generated them itself (it strips
+  its own `adk-…` ids); ids the provider returned are kept. The adapter therefore generates `call_<n>`
+  and pairs each `function_response` with the oldest unanswered call of the same name.
+* tool parameters arrive as `parameters_json_schema` (Pydantic style: `title`, `default`, optional
+  fields); the output schema as the Pydantic class in `config.response_schema`.
+
+**Optional fields under strict mode.** Every property becomes required; a non-required property that
+does not accept null becomes nullable. The `null`s the model then sends for those keys are removed
+again (tool arguments and final answer) so the tool's / model's default applies — verified end to end
+through ADK: `lookup(q, limit=5)` received `limit=5` after the model sent `"limit": null`.
+
+**Converter relaxations** (Pydantic re-validates the answer): `title`/`default`/`examples` dropped;
+string formats outside the documented list (`date-time, time, date, duration, email, hostname, ipv4,
+ipv6, uuid`, re-read 2026-12-15) dropped (e.g. Pydantic's `uri`); `oneOf` → `anyOf`, `discriminator`
+dropped; a `$ref` with sibling keywords is inlined one level (the guide documents bare `$ref` only).
+Everything else outside the allow-list fails closed (`SchemaNotSupported`), at worker startup for
+agent output models.
+
+**Reasoning items (§6 point 1, still unconfirmed live).** Carried through ADK's history as a thought
+`Part` whose `thought_signature` holds the item (`adpilot.openai.reasoning.v1:` + JSON); verified
+locally that ADK keeps such a part and the next request passes the item back before its function
+call. Thought text without that signature is never sent back.
+
+**Error mapping additions to §4:** 429 with code `insufficient_quota` → `AuthError` (billing; waiting
+does not help, another provider might); 408 → `ProviderTimeout`; a 400 whose code is
+`context_length_exceeded` **or** whose message mentions the context length/window → `ContextTooLong`
+(§6 point 2 until verified); `status: failed` with `rate_limit_exceeded` → `RateLimited`,
+`invalid_prompt` → `InvalidRequest`, anything else → `ServerError`; `incomplete` with
+`max_output_tokens` → the partial answer with `finish_reason=MAX_TOKENS` (the runtime rejects it).
+
+**Router fix found while wiring (step 3 gap).** The spend reservation assumed
+`route.max_output_tokens or model.max_output_tokens or 4096` output tokens, but the request carried
+`max_output_tokens` only when the route set one, so a real provider could bill more than was reserved.
+The router now sends the same cap it reserves for (`router._cap_output`).
+
+**Still open:** §6 points 1–4. `tests/live/test_openai_live.py` is written to answer 1–3 (and 2 with
+`ADP_OPENAI_LIVE_CONTEXT_PROBE=1`); run it once the step 0 key exists and record the results here.
 
 ## Sources
 

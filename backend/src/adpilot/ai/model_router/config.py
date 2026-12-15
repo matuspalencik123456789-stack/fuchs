@@ -1,8 +1,8 @@
 """Router wiring: providers + routes from the validated model registry (registry.yaml).
 
-M1: the in-process fake provider only. Real providers (steps 4–5) are added to `providers`
-here; a registry candidate whose provider is not configured is skipped at call time and
-reported once at startup.
+Providers: the in-process fake provider always; OpenAI (step 5) when `ADP_OPENAI_API_KEY` is set;
+Gemini (step 4) is not wired yet. A registry candidate whose provider is not configured is
+skipped at call time and reported once at startup.
 """
 
 from __future__ import annotations
@@ -17,7 +17,8 @@ from sqlalchemy import text
 
 from adpilot.ai.model_router.budget import SpendGuard
 from adpilot.ai.model_router.providers.fake import FakeProvider
-from adpilot.ai.model_router.registry import load_registry
+from adpilot.ai.model_router.providers.openai_provider import OpenAIProvider
+from adpilot.ai.model_router.registry import Capability, load_registry
 from adpilot.ai.model_router.router import ModelProvider, ModelRouter
 from adpilot.core.config import get_settings
 from adpilot.core.db import get_database
@@ -69,6 +70,12 @@ def get_router() -> ModelRouter:
     settings = get_settings()
     registry = load_registry(settings.ai_registry_path)
     providers: dict[str, ModelProvider] = {"fake": get_fake_provider()}
+    if settings.openai_api_key is not None:
+        providers["openai"] = OpenAIProvider(
+            settings.openai_api_key,
+            base_url=settings.openai_base_url,
+            reasoning_models=registry.models_with("openai", Capability.REASONING),
+        )
     routes = registry.routes()
     unconfigured = sorted({c.split("/", 1)[0] for r in routes.values() for c in r.candidates} - set(providers))
     if unconfigured:
