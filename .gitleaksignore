@@ -1,0 +1,5 @@
+# Reviewed false positives (gitleaks fingerprints: commit:file:rule:line). Keep each entry exact —
+# never ignore a whole file or rule here; fix the source so new commits do not need entries.
+#
+# Fake AWS key id used as redaction test input (M1 step 1); the test now assembles it at runtime.
+15ce0a78bc19284e84778ec427511effab48d524:backend/tests/unit/test_redaction.py:aws-access-token:30
