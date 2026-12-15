@@ -25,6 +25,15 @@ resource "aws_db_parameter_group" "this" {
 # Trivy AVD-AWS-0077 ("very low backup retention") is accepted for THIS resource only: the AWS
 # Free account plan caps retention (see var.db_backup_retention_days); staging is disposable and
 # holds no real data (Q-08). Owner decision 2026-12-15, ADR-0013. Remove with the paid plan.
+# RDS creates /aws/rds/instance/<id>/postgresql on its own when log export is on — without
+# retention or KMS, and outside Terraform, so destroy left it behind (staging window 1).
+# Created first here so RDS writes into a managed, encrypted, expiring group.
+resource "aws_cloudwatch_log_group" "rds" {
+  name              = "/aws/rds/instance/${local.name}/postgresql"
+  retention_in_days = var.log_retention_days
+  kms_key_id        = aws_kms_key.data.arn
+}
+
 #trivy:ignore:AVD-AWS-0077
 resource "aws_db_instance" "this" {
   identifier            = local.name
@@ -65,6 +74,8 @@ resource "aws_db_instance" "this" {
   performance_insights_kms_key_id       = aws_kms_key.data.arn
   performance_insights_retention_period = 7 # free tier
   enabled_cloudwatch_logs_exports       = ["postgresql"]
+
+  depends_on = [aws_cloudwatch_log_group.rds]
 }
 
 # ------------------------------------------------------------- Valkey (Redis API)
