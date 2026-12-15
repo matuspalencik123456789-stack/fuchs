@@ -53,22 +53,27 @@ Why first: every invariant (tenant isolation, audit, idempotent jobs, encrypted 
 
 Explicitly **not** in M0: real ad platform calls, real LLM calls in CI, billing.
 
-## 2a. M0 status (updated 2026-11-30, M0 finalization)
+## 2a. M0 status (updated 2026-12-15, staging window 1)
 
-**Status: M0 CODE COMPLETE — AWS STAGING DEPLOYMENT IN PROGRESS** (deployment readiness and the
-Definition-of-done tracker: [infra/terraform/STAGING_READINESS.md](../../infra/terraform/STAGING_READINESS.md)). Code —
-all required GitHub Actions checks passed on commit `a5f19b7`
-([ci run 46466327538](https://github.com/matuspalencik123456789-stack/fuchs/actions/runs/46466327538):
-backend, frontend, e2e, images ×3 incl. the new Trivy gates, security, workflow-lint with actionlint,
-pin check and OIDC trust check) and on `5bae761`
-([terraform run 46465644985](https://github.com/matuspalencik123456789-stack/fuchs/actions/runs/46465644985):
-fmt, validate, offline policy tests, IAM scenarios, Trivy IaC; `plan-staging` skipped — no
-`TRUSTED_BRANCH`, no OIDC token requested; infra unchanged since). M0 is **not fully closed**:
-staging has never been planned, applied or deployed (no AWS account access — Q-21), so the exit
-criterion "deploy to staging via pipeline" is unmet. Nothing below is verified on real AWS or Amazon RDS.
+**Status: M0 VERIFIED ON AWS STAGING. One closing step is left: a fully green `deploy-staging` run.**
+Details and evidence: [infra/terraform/STAGING_READINESS.md](../../infra/terraform/STAGING_READINESS.md) §6–§7.
 
-"Verified" means: executed locally in this repository's build environment and/or in GitHub Actions
-(the CI runs above). "AWS" is never claimed.
+On 2026-12-15 staging (`kampely.my`, account 246152664939, eu-central-1) was applied and deployed
+through `deploy-staging` (run 49589342406). All 14 definition-of-done items now have AWS evidence:
+* migrations on RDS;
+* healthy services;
+* tenant isolation (smoke test on `https://app.kampely.my`);
+* the AWS KMS provider with the real task roles (CloudTrail-confirmed);
+* worker queue durability across a worker outage;
+* CloudWatch logs, EMF metrics and alarms → SNS.
+
+The pipeline run itself stopped at "Wait for stable services" because of a web bind-address bug
+(fixed in PR #15 and applied with the same image tag via Terraform). The next `deploy-staging` run
+must go fully green and must re-run the smoke test with the logout-cookie fix (PR #16) before M0 is
+formally closed. Code-level evidence from 2026-11-30 (CI runs 46466327538 / 46465644985) still applies.
+
+"Verified" in the table below means: executed locally and/or in GitHub Actions. AWS verification
+is tracked separately in STAGING_READINESS.md §6–§7.
 
 ### Done
 | # | Deliverable | Evidence | Verified |
@@ -93,17 +98,17 @@ criterion "deploy to staging via pipeline" is unmet. Nothing below is verified o
 ### Outstanding (not complete)
 | Item | Status | Blocked by |
 |---|---|---|
-| **Staging on AWS** | Terraform written + statically verified, never planned/applied; `deploy-staging.yml` never run. GitHub foundation prepared as `scripts/github-staging-foundation.sh` (owner runs it; this session cannot change GitHub settings) | Q-21: AWS account, Route 53 zone; owner runs the GitHub foundation steps |
-| OIDC subject verification with a real token | `oidc-subject-check` workflow written, not run | trusted branch + `TRUSTED_BRANCH` variable |
+| **Staging on AWS** | **deployed and verified 2026-12-15** (STAGING_READINESS §7). Left: one fully green `deploy-staging` run with PR #15/#16 and a smoke re-run | owner approval of the `staging` environment |
+| OIDC subject verification with a real token | `deploy-staging` assumed the deploy role via the `environment:staging` subject (verified). The `plan-staging` job (plan role) has not run yet | next push to `main` with `AWS_TERRAFORM_PLAN_ROLE_ARN` set |
 | IAM Access Analyzer validation | `scripts/validate-iam-policies.sh` written; rendering verified offline | AWS credentials |
 | Load test on staging-class RDS | runbook written, not run | staging |
-| AWS KMS key provider | **implemented** (`AwsKmsKeyProvider`: GenerateDataKey/Decrypt, key ARN pinned, encryption context bound and required by IAM; API encrypt-only, worker decrypt-only); offline tests with moto. Verification on real AWS pending (DoD item 11) | staging deployment |
+| AWS KMS key provider | **verified on AWS 2026-12-15** (DoD 11): api encrypt-only, worker decrypt-only, encryption context enforced; CloudTrail-confirmed | — |
 | OTel traces on AWS (ADOT → X-Ray) | not implemented | follow-up |
 | `/readyz` checks Redis | not implemented. (The `api` ECS container **liveness** check on `/healthz` exists — `envs/staging/ecs.tf`; readiness is deliberately not used for ECS health so a pending migration never kills running tasks.) | follow-up |
 | Email delivery of invitations | not implemented (link shown once) | M1/M2 |
 | Unfixed HIGH findings in the backend base image (`python:3.13-slim`, Debian) | 53 HIGH, **0 fixable** on 2026-11-30 (util-linux family, sqlite, `openssl`/`libssl3` = `fix_deferred`); reported in every CI run (Trivy "all HIGH" step), not gating — the fixable-HIGH and all-CRITICAL gates pass | Debian fixes; evaluate a smaller/distroless base before production |
 | Local stack: MinIO image `minio/minio:RELEASE.2025-09-07T16-13-09Z` (`infra/compose`) | could not be pulled during review (Docker Hub "repository does not exist", quay 401; observed through a proxy — confirm on a normal network). `make dev` may fail on a clean machine; CI is unaffected (it does not use MinIO) | replace with a maintained, digest-pinned S3-compatible image |
-| AWS verification gaps | Access Analyzer, IAM policy simulator, a real `terraform plan`/`apply`, real OIDC tokens (`oidc-subject-check`), RDS behaviour and CloudWatch EMF extraction are all **unverified**; the plan role is not proven operational | Q-21 (AWS account, trusted branch, `staging` environment) |
+| AWS verification gaps | Verified: real plan/apply, OIDC deploy token, RDS migrations, EMF extraction, alarms. Still open: plan role in CI, stalled-job recovery on AWS (worker killed mid-job), load test on RDS, RDS `db.t4g.micro` memory pressure, CloudWatch Logs KMS `AccessDenied` noise | follow-up windows |
 | Keycloak HIGH (Guava 33.6.0 → 33.7.2, CVE-2026-102554) | documented; no patched upstream image exists (not even nightly); options A–D in the findings report | Q-22 decision |
 | ADR-0020 data-classification gate | accepted; **enforcement planned for M1 step 1** | M1 (not started) |
 | Q-08 AI data terms | **open**; no customer data to external models | CTO + Legal |
