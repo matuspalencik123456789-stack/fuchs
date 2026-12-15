@@ -94,9 +94,45 @@ variable "cpu_architecture" {
   default = "X86_64"
 }
 
+# ------------------------------------------------------------------ cost profile
+# Defaults = the low-cost, DISPOSABLE staging profile (AWS credit budget ~100 USD in total):
+# run it for a verification window, then `terraform destroy`. See STAGING_READINESS.md §8.
+variable "task_networking" {
+  description = <<-EOT
+    public = ECS tasks in the public subnets with a public IPv4 and NO NAT gateway (cheapest,
+             ~25-30 USD/month less). Inbound stays security-group-only (ALB / tier-to-tier);
+             RDS and Valkey stay in the data subnets without any internet route.
+    nat    = tasks in the private subnets behind one NAT gateway (production posture).
+  EOT
+  type        = string
+  default     = "public"
+  validation {
+    condition     = contains(["public", "nat"], var.task_networking)
+    error_message = "task_networking must be \"public\" or \"nat\"."
+  }
+}
+
+variable "fargate_spot" {
+  description = "Run web, api and Keycloak on FARGATE_SPOT (~70 % cheaper; staging tolerates interruptions). The worker always uses Spot."
+  type        = bool
+  default     = true
+}
+
+variable "disposable" {
+  description = <<-EOT
+    true = the environment can be destroyed and re-created cleanly: no RDS final snapshot,
+    non-empty S3 buckets / ECR repositories are deleted, secrets are deleted without a recovery
+    window (names are reusable at once), KMS keys use the 7-day minimum deletion window.
+    Only for staging WITHOUT real customer data (AI data policy Q-08). Must be false for any
+    environment that holds data worth keeping.
+  EOT
+  type        = bool
+  default     = true
+}
+
 variable "db_instance_class" {
   type    = string
-  default = "db.t4g.small"
+  default = "db.t4g.micro"
 }
 
 variable "db_allocated_storage_gb" {
@@ -105,8 +141,9 @@ variable "db_allocated_storage_gb" {
 }
 
 variable "db_max_allocated_storage_gb" {
-  type    = number
-  default = 100
+  description = "Storage autoscaling ceiling (caps the worst-case storage bill)."
+  type        = number
+  default     = 30
 }
 
 variable "db_multi_az" {
@@ -117,11 +154,11 @@ variable "db_multi_az" {
 
 variable "db_backup_retention_days" {
   type    = number
-  default = 7
+  default = 7 # backup storage up to the DB size is free; Trivy AVD-AWS-0077 requires > 1
 }
 
 variable "deletion_protection" {
-  description = "Protects RDS and the ALB. Set false only to destroy the environment."
+  description = "Protects RDS and the ALB. Stays on even in the disposable profile: tearing staging down is a deliberate two-step act (destroy-staging workflow: apply with false, then destroy)."
   type        = bool
   default     = true
 }
@@ -144,19 +181,20 @@ variable "admin_allowed_cidrs" {
 }
 
 variable "enable_waf" {
-  type    = bool
-  default = true
+  description = "AWS WAF on the ALB (~10 USD/month + requests). Off in the low-cost staging profile; on for production."
+  type        = bool
+  default     = false
 }
 
 variable "container_insights" {
   description = "ECS Container Insights: disabled | enabled | enhanced (cost increases left to right)."
   type        = string
-  default     = "enabled"
+  default     = "disabled"
 }
 
 variable "log_retention_days" {
   type    = number
-  default = 30
+  default = 7
 }
 
 variable "alarm_email" {
@@ -166,6 +204,7 @@ variable "alarm_email" {
 }
 
 variable "monthly_budget_usd" {
-  type    = number
-  default = 300
+  description = "Account-wide monthly budget (gross cost, credits NOT netted out) with alerts to alarm_email."
+  type        = number
+  default     = 40
 }

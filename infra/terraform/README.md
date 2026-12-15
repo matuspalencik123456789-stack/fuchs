@@ -19,7 +19,7 @@ Decisions: AWS, region **eu-central-1** (Q-14, ADR-0013); Keycloak retained for 
 infra/terraform/
 ├── bootstrap/            one-time, per account: state bucket (S3 + KMS), GitHub OIDC provider, CI roles
 ├── modules/
-│   ├── network/              VPC, public/private/data subnets ×2 AZ, NAT, S3 endpoint, flow logs
+│   ├── network/              VPC, public/private/data subnets ×2 AZ, optional NAT, S3 endpoint, flow logs (tests/)
 │   ├── ecs_service/          Fargate task definition + service, per-service IAM + log group
 │   ├── github_oidc_subjects/ exact GitHub OIDC subjects (immutable format), wildcard-proof (tests/)
 │   └── ci_iam_policies/      every CI IAM document as plain JSON values (tests/, Access Analyzer)
@@ -30,13 +30,13 @@ infra/terraform/
 
 | Area | Resources | Notes |
 |---|---|---|
-| Network | VPC 10.40.0.0/16, 2 AZs, public/private/data tiers, 1 NAT gateway, S3 gateway endpoint, VPC flow logs (REJECT) | Data tier has no internet route. Single NAT = cost trade-off (egress SPOF in staging). |
-| Edge | ALB (TLS 1.2/1.3 policy, HTTP→HTTPS, access logs), ACM certificate (DNS-validated), Route 53 `app.` and `auth.` records, WAF (IP reputation, known bad inputs, common rule set, 2000 req/5 min/IP) | The API is **not** routed on the ALB; the browser only talks to the BFF. Keycloak `/admin` and master realm blocked unless `admin_allowed_cidrs` is set. |
-| Compute | ECS Fargate cluster; services `web` (0.25 vCPU/0.5 GB), `api` (0.5/1), `worker` (0.5/1, **Fargate Spot**), `keycloak` (1/2); one-off tasks `migrate` and `db-bootstrap`; Service Connect (`web → http://api:8000`) | Read-only root FS for web/api/worker/one-off tasks; deployment circuit breaker with rollback; ECS Exec off. |
-| Data | RDS PostgreSQL 17 `db.t4g.small` single-AZ, gp3 20→100 GB, SSL enforced, PITR 7 days, Performance Insights, deletion protection; ElastiCache **Valkey 8** `cache.t4g.micro`, TLS + AUTH | RDS master password managed by RDS in Secrets Manager. |
+| Network | VPC 10.40.0.0/16, 2 AZs, public/private/data tiers, S3 gateway endpoint, VPC flow logs (REJECT); **default `task_networking = "public"`: no NAT gateway**, ECS tasks in the public subnets with a public IPv4; `"nat"`: tasks in the private subnets behind 1 NAT gateway | Data tier has no internet route in either mode. Public mode: no security group admits internet traffic to a task (internet → ALB only); egress IPs are not fixed. |
+| Edge | ALB (TLS 1.2/1.3 policy, HTTP→HTTPS, access logs), ACM certificate (DNS-validated), Route 53 `app.` and `auth.` records, WAF (IP reputation, known bad inputs, common rule set, 2000 req/5 min/IP) — **`enable_waf = false` by default in the low-cost staging profile**, required for production | The API is **not** routed on the ALB; the browser only talks to the BFF. Keycloak `/admin` and master realm blocked unless `admin_allowed_cidrs` is set. |
+| Compute | ECS Fargate cluster; services `web` (0.25 vCPU/0.5 GB), `api` (0.25/0.5), `worker` (0.25/0.5), `keycloak` (0.5/1) — all on **Fargate Spot** (`fargate_spot`, worker always); one-off tasks `migrate` and `db-bootstrap`; Service Connect (`web → http://api:8000`) | Read-only root FS for web/api/worker/one-off tasks; deployment circuit breaker with rollback; ECS Exec off. |
+| Data | RDS PostgreSQL 17 `db.t4g.micro` single-AZ, gp3 20→30 GB, SSL enforced, PITR 7 days, Performance Insights, deletion protection; ElastiCache **Valkey 8** `cache.t4g.micro`, TLS + AUTH | RDS master password managed by RDS in Secrets Manager. |
 | Storage | S3 `assets` (versioned) and `raw` (30-day expiry), SSE-KMS, TLS-only, public access blocked; ECR repos (immutable tags, scan on push, KMS) | |
 | Security | KMS keys `data` and `credentials` (rotation on); Secrets Manager for every credential; least-privilege IAM per service | API task role can only *encrypt* with the credentials key; worker can decrypt. |
-| Observability | CloudWatch log groups per service (KMS, 30 days), RDS logs, Container Insights, alarms (ALB 5xx, unhealthy targets, ECS CPU, RDS CPU/storage/memory, cache memory, **queue/workflow health**: oldest queued job age, queue depth, stalled jobs, failed jobs, workflow failures, job start latency p95, no active worker) → SNS (KMS) → e-mail, monthly AWS Budget | Queue metrics are CloudWatch EMF lines written by the worker (`ADPILOT/Queue`); thresholds are starting points for the staging load test. Traces (ADOT) are a follow-up; `ADP_OTEL_ENABLED=false` in staging for now. |
+| Observability | CloudWatch log groups per service (KMS, 7 days), RDS logs, Container Insights (off by default — cost), alarms (ALB 5xx, unhealthy targets, ECS CPU, RDS CPU/storage/memory, cache memory, **queue/workflow health**: oldest queued job age, queue depth, stalled jobs, failed jobs, workflow failures, job start latency p95, no active worker) → SNS (KMS) → e-mail, **account-wide** monthly AWS Budget (gross cost, credits not netted out; 40 USD default) | Queue metrics are CloudWatch EMF lines written by the worker (`ADPILOT/Queue`); thresholds are starting points for the staging load test. Traces (ADOT) are a follow-up; `ADP_OTEL_ENABLED=false` in staging for now. |
 | CI/CD | GitHub OIDC roles — see "CI trust model" below | **No long-lived AWS access keys anywhere.** |
 | App encryption | `ADP_KMS_PROVIDER=aws`, `ADP_KMS_CREDENTIALS_KEY_ID` = the `credentials` key ARN | Envelope encryption of stored credentials with AWS KMS (`AwsKmsKeyProvider`, encryption context `adpilot:purpose=credential-dek`). API: `GenerateDataKey` only; worker: `Decrypt` only; both conditioned on that context. Implemented and tested offline (moto); **not yet verified on real AWS**. The local dev key is refused outside local/ci. |
 
@@ -46,11 +46,15 @@ Generated credentials use Terraform **ephemeral** `random_password` values writt
 managed by RDS. AI provider keys (`<env>/ai-providers`) are created **empty** and are set by a human only
 after Q-08 (AI data-processing review) is resolved.
 
-### Rough monthly cost (estimate, eu-central-1, on-demand, low traffic)
-NAT gateway ~35 USD + data · ALB ~20 · WAF ~10 · RDS ~30 + storage ~3 · Valkey ~13 · Fargate ~70
-(Keycloak ~35 of it) · Secrets Manager ~4 · KMS ~2 · CloudWatch/Container Insights ~10–20 ·
-**≈ 200–230 USD/month.** Not verified against a real bill. Setting `desired_count = 0` stops all
-services (RDS, NAT and ALB keep costing). The budget alarm defaults to 300 USD.
+### Rough cost (estimate from list prices, eu-central-1, low traffic — NOT verified against a bill)
+**Default low-cost, disposable profile ≈ 95 USD/month ≈ 3.2 USD/day** while it exists:
+ALB ~22 + its 2 public IPv4 ~7 · task public IPv4 ×4 ~15 · Fargate Spot ~16 · RDS `db.t4g.micro`
+~14 + storage ~3 · Valkey `cache.t4g.micro` ~11 · Secrets Manager ~4 · KMS ~2 · CloudWatch ~4 ·
+Route 53 zone ~0.5. Spot prices float, so Fargate can deviate.
+The previous profile (NAT, WAF, on-demand, larger tasks, `db.t4g.small`, Container Insights) was
+≈ 200–230 USD/month. With a ~100 USD AWS credit, staging is meant to **exist only for a verification
+window and then be destroyed** (STAGING_READINESS.md §8). `desired_count = 0` saves only Fargate and
+the task IPs (~30 USD/month); ALB, RDS and Valkey keep costing ~2 USD/day.
 
 ## CI trust model
 
@@ -195,17 +199,18 @@ console from an allow-listed IP (`admin_allowed_cidrs`), with the admin password
 * **Pause spend:** `terraform apply -var desired_count=0`.
 
 ## Destroy staging
-```bash
-cd infra/terraform/envs/staging
-terraform apply -var deletion_protection=false      # lifts RDS + ALB protection
-aws s3 rm s3://adpilot-staging-assets-<account-id> --recursive   # versioned bucket must be emptied;
-aws s3api delete-objects ...                                     # including old versions (see AWS docs)
-terraform destroy
-```
-RDS writes a final snapshot (`adpilot-staging-final`) — delete it manually when no longer needed.
-KMS keys enter a 30-day pending-deletion window; secrets a 7-day recovery window. ECR repositories
-with images must be emptied first (`aws ecr batch-delete-image`). The bootstrap stack (state bucket)
-has `prevent_destroy` and is intentionally not part of this procedure.
+**Actions → destroy-staging**, input `destroy staging`, approve the `staging` environment. It refuses
+unless `disposable = true`, lifts deletion protection on RDS + ALB in a targeted apply, runs
+`terraform destroy` and checks that the state is empty. With `disposable = true` (default) the
+destroy is complete: no RDS final snapshot, S3 buckets and ECR repositories are emptied, secrets are
+deleted without a recovery window (a re-created staging can reuse the names at once), KMS keys enter
+the 7-day minimum pending-deletion window (no charge while pending). Re-create later with the normal
+first-apply path (§3–4 above). The bootstrap stack (state bucket, OIDC, CI roles; ~1 USD/month) has
+`prevent_destroy` and is intentionally not part of this.
+
+With `disposable = false` destroy by hand: `terraform apply -var deletion_protection=false`, then
+`terraform destroy`; RDS then writes `adpilot-staging-final`, secrets keep a 7-day and KMS keys a
+30-day window, and non-empty buckets/repositories must be emptied first.
 
 ## Known gaps and things to verify on first apply
 * Nothing has been applied — expect first-apply fixes (e.g. service quotas, ACM validation timing).
@@ -218,7 +223,11 @@ has `prevent_destroy` and is intentionally not part of this procedure.
   exact action, never a broad managed policy.
 * `ListBucket` on the state bucket allows prefixes `staging/*` and `env:/*` (workspace listing);
   confirm on the first real `init`.
-* No interface VPC endpoints (cost); AWS API traffic leaves via NAT.
+* No interface VPC endpoints (cost); AWS API traffic leaves via the tasks' public IPs (default) or the NAT.
+* Low-cost profile trade-offs (staging only, no real data): tasks have public IPs (security groups
+  are the only inbound control), no WAF, everything on Fargate Spot (brief interruptions), single
+  small RDS/Valkey nodes. Production must use `task_networking = "nat"`, `enable_waf = true`,
+  on-demand Fargate, `disposable = false`.
 * Production needs: Multi-AZ RDS, ≥2 tasks per service, one NAT per AZ, Keycloak hosting decision
   (Q-01, before launch), traces (ADOT), backup copies to a second region, separate AWS account.
 * `deploy-staging.yml` has never run (it requires the AWS setup above).

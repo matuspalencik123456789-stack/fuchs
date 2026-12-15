@@ -26,10 +26,11 @@ output "keycloak_image_tag" {
 output "one_off_tasks" {
   description = "Families + network config for `aws ecs run-task`."
   value = {
-    migrate         = module.migrate.task_definition_family
-    db_bootstrap    = module.db_bootstrap.task_definition_family
-    subnets         = module.network.private_subnet_ids
-    security_groups = [local.sg["jobs"]]
+    migrate          = module.migrate.task_definition_family
+    db_bootstrap     = module.db_bootstrap.task_definition_family
+    subnets          = local.common.subnet_ids
+    security_groups  = [local.sg["jobs"]]
+    assign_public_ip = local.common.assign_public_ip ? "ENABLED" : "DISABLED"
   }
 }
 
@@ -38,7 +39,8 @@ output "deploy_role_arn" {
 }
 
 output "nat_egress_ips" {
-  value = module.network.nat_public_ips
+  description = "Fixed egress IPs (empty with task_networking = \"public\": tasks then egress from changing public IPs)."
+  value       = module.network.nat_public_ips
 }
 
 output "manual_secrets" {

@@ -1,0 +1,106 @@
+name: destroy-staging
+
+# Tears the WHOLE staging environment down (infra/terraform/envs/staging) so it stops costing
+# money — the counterpart of deploy-staging in the disposable staging model
+# (STAGING_READINESS.md §8: apply → verify → destroy). The bootstrap (state bucket, OIDC, CI
+# roles; ~1 USD/month) is NOT touched.
+#
+# Guards: manual dispatch only, exact confirmation phrase, trusted branch only, GitHub
+# environment "staging" (required reviewer approves before any AWS credential exists).
+# Deletion protection stays ON in Terraform; this workflow turns it off for RDS + ALB in a
+# narrowly targeted apply immediately before the destroy, so it is never off by accident.
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: 'Type exactly: destroy staging'
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-staging # never in parallel with a deploy
+  cancel-in-progress: false
+
+env:
+  AWS_REGION: eu-central-1
+  TF_VERSION: "1.13.5"
+
+jobs:
+  destroy:
+    if: vars.TRUSTED_BRANCH != '' && github.ref == format('refs/heads/{0}', vars.TRUSTED_BRANCH)
+    runs-on: ubuntu-24.04
+    environment: staging
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      TF_VAR_aws_account_id: ${{ vars.AWS_ACCOUNT_ID }}
+      TF_VAR_domain_name: ${{ vars.STAGING_DOMAIN }}
+      TF_VAR_route53_zone_id: ${{ vars.STAGING_ROUTE53_ZONE_ID }}
+      TF_VAR_alarm_email: ${{ vars.STAGING_ALARM_EMAIL }}
+      TF_VAR_trusted_branch: ${{ vars.TRUSTED_BRANCH }}
+    steps:
+      - name: Require the confirmation phrase and staging configuration
+        env:
+          CONFIRM: ${{ inputs.confirm }}
+        run: |
+          if [ "$CONFIRM" != "destroy staging" ]; then
+            echo "::error::Confirmation phrase mismatch — nothing was done"; exit 1
+          fi
+          for v in "${{ vars.AWS_ACCOUNT_ID }}" "${{ vars.AWS_TERRAFORM_APPLY_ROLE_ARN }}" "${{ vars.TF_STATE_BUCKET }}" \
+                   "${{ vars.STAGING_DOMAIN }}" "${{ vars.STAGING_ROUTE53_ZONE_ID }}"; do
+            if [ -z "$v" ]; then echo "::error::Staging is not configured. See infra/terraform/README.md"; exit 1; fi
+          done
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4.3.1
+        with:
+          role-to-assume: ${{ vars.AWS_TERRAFORM_APPLY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+      - uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3.1.2
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+          terraform_wrapper: false
+      - name: Init
+        working-directory: infra/terraform/envs/staging
+        run: |
+          terraform init -input=false \
+            -backend-config="bucket=${{ vars.TF_STATE_BUCKET }}" \
+            -backend-config="key=staging/terraform.tfstate" \
+            -backend-config="region=${{ env.AWS_REGION }}" \
+            -backend-config="kms_key_id=alias/adpilot-terraform-state"
+      - name: Refuse unless the environment is disposable
+        working-directory: infra/terraform/envs/staging
+        run: |
+          echo 'var.disposable' > /tmp/expr.txt
+          if [ "$(terraform console < /tmp/expr.txt)" != "true" ]; then
+            echo "::error::disposable = false: this environment may hold data worth keeping — destroy it by hand"; exit 1
+          fi
+      - name: Current image tags (destroy must not trigger a rollout first)
+        working-directory: infra/terraform/envs/staging
+        run: |
+          echo "APP_CURRENT=$(terraform output -raw app_image_tag 2>/dev/null || echo bootstrap)" >> "$GITHUB_ENV"
+          echo "KC_CURRENT=$(terraform output -raw keycloak_image_tag 2>/dev/null || echo bootstrap)" >> "$GITHUB_ENV"
+      - name: Step 1 — lift deletion protection (RDS + ALB only)
+        working-directory: infra/terraform/envs/staging
+        run: |
+          terraform apply -input=false -auto-approve -lock-timeout=5m \
+            -target=aws_db_instance.this -target=aws_lb.this \
+            -var deletion_protection=false \
+            -var "app_image_tag=$APP_CURRENT" -var "keycloak_image_tag=$KC_CURRENT" -var "migrate_image_tag=$APP_CURRENT"
+      - name: Step 2 — destroy
+        working-directory: infra/terraform/envs/staging
+        run: |
+          terraform destroy -input=false -auto-approve -lock-timeout=5m \
+            -var deletion_protection=false \
+            -var "app_image_tag=$APP_CURRENT" -var "keycloak_image_tag=$KC_CURRENT" -var "migrate_image_tag=$APP_CURRENT"
+      - name: Verify the state is empty
+        working-directory: infra/terraform/envs/staging
+        run: |
+          left=$(terraform state list | wc -l)
+          echo "resources left in state: $left"
+          test "$left" = "0"

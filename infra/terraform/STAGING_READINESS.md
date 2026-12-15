@@ -63,7 +63,7 @@ No AWS secret, key or token is ever stored in GitHub (OIDC only).
 * **bootstrap** (human, local state, once): state bucket `adpilot-tfstate-<account>` (versioned, SSE-KMS, **no Bucket Key** — required by the KMS encryption-context condition, public access blocked, TLS-only), state KMS key + alias, OIDC provider, plan role, apply role (two policies), state policies, permissions boundary `adpilot-staging-boundary`. Route 53 statements exist only when
   `staging_route53_zone_id` is set — then scoped to exactly that zone; without it the CI roles have
   no Route 53 access (tested in `modules/ci_iam_policies/tests` and `bootstrap/tests`).
-* **envs/staging** (first apply by a human, later by `deploy-staging`): VPC/subnets/NAT/endpoints/flow logs, ALB + ACM + WAF + Route 53 records, ECS cluster/services/task definitions/roles (under `/adpilot/staging/` with the boundary), RDS PostgreSQL 17 (encrypted, private, deletion protection, backups 7 d, managed master secret), Valkey, S3 buckets, ECR repositories, KMS `data` + `credentials` keys, Secrets Manager secrets (write-only values), CloudWatch log groups + alarms, SNS, budget, the GitHub deploy role. State locking: S3 lock file (`use_lockfile`), no DynamoDB.
+* **envs/staging** (first apply by a human, later by `deploy-staging`; low-cost disposable profile by default — §8): VPC/subnets/endpoints/flow logs (NAT only with `task_networking = "nat"`), ALB + ACM + Route 53 records (WAF only with `enable_waf = true`), ECS cluster/services/task definitions/roles (under `/adpilot/staging/` with the boundary), RDS PostgreSQL 17 (encrypted, private, deletion protection, backups 7 d, managed master secret), Valkey, S3 buckets, ECR repositories, KMS `data` + `credentials` keys, Secrets Manager secrets (write-only values), CloudWatch log groups + alarms, SNS, budget, the GitHub deploy role. State locking: S3 lock file (`use_lockfile`), no DynamoDB.
 
 ### D. Information only the owner can supply
 AWS account id · alarm e-mail · who approves staging deployments (default: the owner) · approval of
@@ -141,4 +141,41 @@ The plan and Access Analyzer checks ran with the owner's interactive login; the 
 same login after explicit approval. Do **not** set `AWS_TERRAFORM_PLAN_ROLE_ARN` before the staging
 domain exists: the `plan-staging` job would then fail on every push to `main`. The plan role itself is
 still unproven until it runs a real plan in CI (runbook step 8).
+
+## 8. Budget model — ~100 USD of AWS credit in total
+The owner's spend limit is the account's ~100 USD credit, not a monthly figure. All numbers are
+estimates from list prices (eu-central-1), **not verified against a bill**.
+
+| What exists | Cost while it exists |
+|---|---|
+| bootstrap only (state bucket + KMS key + IAM/OIDC) — **today** | ~1 USD/month |
+| staging, default low-cost profile, `desired_count = 1` | ~95 USD/month ≈ **3.2 USD/day** |
+| staging with `desired_count = 0` (ALB, RDS, Valkey, secrets keep running) | ~2 USD/day |
+| previous profile (NAT, WAF, on-demand, larger tasks) | ~200–230 USD/month ≈ 7 USD/day |
+
+**Usage model: disposable staging.** Staging is not left running. Each verification window is:
+1. `deploy-staging` (first time: the first-apply path in README §3–4),
+2. verify the M0 definition of done (§6 items 7–13) and record evidence in §7,
+3. **Actions → destroy-staging** the same day or within a few days.
+
+A 3-day window costs ≈ 10 USD, so the credit covers several windows plus the bootstrap.
+
+**Default low-cost profile** (variables in `envs/staging/variables.tf`):
+
+| Variable | Default | Saves (≈/month) | Trade-off (acceptable for staging without real data, Q-08) |
+|---|---|---|---|
+| `task_networking` | `public` | ~25–30 (no NAT + its EIP; task IPv4 cost offsets part) | Tasks have public IPv4s; security groups are the only inbound control and admit no internet traffic to tasks; egress IPs are not fixed (third-party allow-listing impossible) |
+| `enable_waf` | `false` | ~10 | No managed rule sets / rate limit in front of the ALB |
+| `fargate_spot` | `true` | ~35 | Spot interruptions → short outages of web/api/Keycloak |
+| task sizes (`ecs.tf`) | api/worker 0.25/0.5, Keycloak 0.5/1 | ~25 | Keycloak may need 1 GB+ headroom; raise if it OOMs |
+| `db_instance_class` | `db.t4g.micro` | ~15 | 1 GB RAM PostgreSQL |
+| `container_insights` | `disabled` | ~5–15 | Fewer per-task metrics; service CPU alarms remain |
+| `log_retention_days` | `7` | small | Shorter log history |
+| `disposable` | `true` | (makes destroy complete) | No final snapshot, buckets/ECR force-deleted, secrets deleted without recovery window |
+| `deletion_protection` | `true` (unchanged) | — | Lifted only inside `destroy-staging` (Trivy AVD-AWS-0177 stays satisfied) |
+| `monthly_budget_usd` | `40` | — | **Account-wide**, gross of credits; alerts at 50 %/80 % actual and 100 % forecast to `alarm_email` |
+
+**Budget alert before staging exists:** the Terraform budget is created only with staging. Until then,
+create one account-level budget by hand (Billing → Budgets → cost budget, ~40 USD/month, **uncheck
+"credits"** under advanced options so credit-funded spend is visible) with the owner's e-mail.
 

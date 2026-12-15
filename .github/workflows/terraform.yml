@@ -35,9 +35,10 @@ jobs:
             terraform -chdir="$d" validate
             echo "::endgroup::"
           done
-      - name: Policy, OIDC-subject and bootstrap tests (offline; bootstrap uses a mocked provider)
+      - name: Policy, OIDC-subject, network and bootstrap tests (offline; mocked providers)
         run: |
-          for d in infra/terraform/modules/github_oidc_subjects infra/terraform/modules/ci_iam_policies infra/terraform/bootstrap; do
+          for d in infra/terraform/modules/github_oidc_subjects infra/terraform/modules/ci_iam_policies \
+                   infra/terraform/modules/network infra/terraform/bootstrap; do
             terraform -chdir="$d" init -backend=false -input=false > /dev/null
             terraform -chdir="$d" test
           done

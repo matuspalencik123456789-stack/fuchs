@@ -124,7 +124,7 @@ jobs:
         run: |
           run_task () {
             family=$(jq -r ".$1" /tmp/tasks.json)
-            net=$(jq -c '{awsvpcConfiguration:{subnets:.subnets,securityGroups:.security_groups,assignPublicIp:"DISABLED"}}' /tmp/tasks.json)
+            net=$(jq -c '{awsvpcConfiguration:{subnets:.subnets,securityGroups:.security_groups,assignPublicIp:.assign_public_ip}}' /tmp/tasks.json)
             arn=$(aws ecs run-task --cluster "$CLUSTER" --task-definition "$family" --launch-type FARGATE \
                   --network-configuration "$net" --query 'tasks[0].taskArn' --output text)
             echo "started $1: $arn"

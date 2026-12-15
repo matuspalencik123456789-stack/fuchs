@@ -42,9 +42,13 @@ locals {
     ADP_DB_URL    = "${local.secret_arn["db-app"]}:url::"
     ADP_REDIS_URL = "${local.secret_arn["redis"]}:url_api::"
   }
+  public_tasks = var.task_networking == "public"
+  # web, api and Keycloak; the worker always runs on Spot.
+  service_capacity_provider = var.fargate_spot ? "FARGATE_SPOT" : "FARGATE"
   common = {
     cluster_arn          = aws_ecs_cluster.this.arn
-    subnet_ids           = module.network.private_subnet_ids
+    subnet_ids           = local.public_tasks ? module.network.public_subnet_ids : module.network.private_subnet_ids
+    assign_public_ip     = local.public_tasks
     logs_kms_key_arn     = aws_kms_key.data.arn
     log_retention_days   = var.log_retention_days
     cpu_architecture     = var.cpu_architecture
@@ -109,6 +113,7 @@ module "web" {
   cpu                           = 256
   memory                        = 512
   desired_count                 = var.desired_count
+  capacity_provider             = local.service_capacity_provider
   container_port                = 3000
   target_group_arn              = aws_lb_target_group.web.arn
   security_group_ids            = [local.sg["web"]]
@@ -130,6 +135,7 @@ module "web" {
   secret_arns          = [local.secret_arn["keycloak-web-client"], local.secret_arn["web-session"], local.secret_arn["redis"]]
   cluster_arn          = local.common.cluster_arn
   subnet_ids           = local.common.subnet_ids
+  assign_public_ip     = local.common.assign_public_ip
   logs_kms_key_arn     = local.common.logs_kms_key_arn
   log_retention_days   = local.common.log_retention_days
   cpu_architecture     = local.common.cpu_architecture
@@ -143,9 +149,10 @@ module "api" {
   name                          = "${local.name}-api"
   image                         = local.image.backend
   command                       = ["uvicorn", "--factory", "adpilot.main_api:app", "--host", "0.0.0.0", "--port", "8000"]
-  cpu                           = 512
-  memory                        = 1024
+  cpu                           = 256 # low-cost staging profile (was 512/1024)
+  memory                        = 512
   desired_count                 = var.desired_count
+  capacity_provider             = local.service_capacity_provider
   container_port                = 8000
   security_group_ids            = [local.sg["api"]]
   service_connect_namespace_arn = aws_service_discovery_http_namespace.this.arn
@@ -157,6 +164,7 @@ module "api" {
   task_role_policy_json         = data.aws_iam_policy_document.api_task.json
   cluster_arn                   = local.common.cluster_arn
   subnet_ids                    = local.common.subnet_ids
+  assign_public_ip              = local.common.assign_public_ip
   logs_kms_key_arn              = local.common.logs_kms_key_arn
   log_retention_days            = local.common.log_retention_days
   cpu_architecture              = local.common.cpu_architecture
@@ -170,8 +178,8 @@ module "worker" {
   name                     = "${local.name}-worker"
   image                    = local.image.backend
   command                  = ["python", "-m", "adpilot.main_worker", "--concurrency", "4"]
-  cpu                      = 512
-  memory                   = 1024
+  cpu                      = 256 # low-cost staging profile (was 512/1024); I/O-bound jobs
+  memory                   = 512
   desired_count            = var.desired_count
   capacity_provider        = "FARGATE_SPOT" # interruptions are safe: stalled-job recovery is tested (spike Q-04)
   stop_timeout             = 120            # Fargate maximum; lets an in-flight step finish on SIGTERM
@@ -182,6 +190,7 @@ module "worker" {
   task_role_policy_json    = data.aws_iam_policy_document.worker_task.json
   cluster_arn              = local.common.cluster_arn
   subnet_ids               = local.common.subnet_ids
+  assign_public_ip         = local.common.assign_public_ip
   logs_kms_key_arn         = local.common.logs_kms_key_arn
   log_retention_days       = local.common.log_retention_days
   cpu_architecture         = local.common.cpu_architecture
@@ -194,13 +203,14 @@ module "keycloak" {
   permissions_boundary_arn          = local.permissions_boundary_arn
   name                              = "${local.name}-keycloak"
   image                             = local.image.keycloak
-  cpu                               = 1024
-  memory                            = 2048
+  cpu                               = 512  # low-cost staging profile (was 1024/2048): optimized
+  memory                            = 1024 # build, JVM heap = 70 % of 1 GB; raise if it OOMs
   desired_count                     = var.desired_count
+  capacity_provider                 = local.service_capacity_provider
   container_port                    = 8080
   extra_ports                       = [9000]
   target_group_arn                  = aws_lb_target_group.keycloak.arn
-  health_check_grace_period_seconds = 180
+  health_check_grace_period_seconds = 300 # slower start on 0.5 vCPU
   security_group_ids                = [local.sg["keycloak"]]
   readonly_root_filesystem          = false # Keycloak writes to /opt/keycloak/data at runtime
   environment = {
@@ -220,6 +230,7 @@ module "keycloak" {
   secret_arns          = [local.secret_arn["keycloak-db"], local.secret_arn["keycloak-admin"], local.secret_arn["keycloak-web-client"]]
   cluster_arn          = local.common.cluster_arn
   subnet_ids           = local.common.subnet_ids
+  assign_public_ip     = local.common.assign_public_ip
   logs_kms_key_arn     = local.common.logs_kms_key_arn
   log_retention_days   = local.common.log_retention_days
   cpu_architecture     = local.common.cpu_architecture
@@ -243,6 +254,7 @@ module "migrate" {
   secret_arns              = [local.secret_arn["db-migrator"]]
   cluster_arn              = local.common.cluster_arn
   subnet_ids               = local.common.subnet_ids
+  assign_public_ip         = local.common.assign_public_ip
   logs_kms_key_arn         = local.common.logs_kms_key_arn
   log_retention_days       = local.common.log_retention_days
   cpu_architecture         = local.common.cpu_architecture
@@ -286,6 +298,7 @@ module "db_bootstrap" {
   local.secret_arn["db-ops"], local.secret_arn["keycloak-db"]]
   cluster_arn          = local.common.cluster_arn
   subnet_ids           = local.common.subnet_ids
+  assign_public_ip     = local.common.assign_public_ip
   logs_kms_key_arn     = local.common.logs_kms_key_arn
   log_retention_days   = local.common.log_retention_days
   cpu_architecture     = local.common.cpu_architecture

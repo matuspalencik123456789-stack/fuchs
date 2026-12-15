@@ -36,6 +36,11 @@ flowchart LR
 
 TB1 user input · TB2 webhook input · TB3 third-party API responses (treated as untrusted data) · TB4 arbitrary web content (hostile by default).
 
+Staging deviation (low-cost profile, no real data — `infra/terraform/STAGING_READINESS.md` §8): the app
+tasks run in **public** subnets with public IPv4s instead of private subnets (no NAT gateway) and without
+WAF. Inbound control is then the security groups alone (internet → ALB only; no rule admits internet
+traffic to a task); the data tier keeps no internet route. Production uses the topology above.
+
 ## 2. Identity and session security
 
 * OIDC Authorization Code + PKCE; confidential client in the BFF. MFA enforced for `org_owner`/`org_admin` (IdP policy) and recommended for all; enterprise SSO (SAML/OIDC federation) via IdP for Enterprise plan.

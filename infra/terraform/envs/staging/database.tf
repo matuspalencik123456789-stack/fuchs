@@ -52,8 +52,9 @@ resource "aws_db_instance" "this" {
   auto_minor_version_upgrade = true
   copy_tags_to_snapshot      = true
   deletion_protection        = var.deletion_protection
-  skip_final_snapshot        = false
-  final_snapshot_identifier  = "${local.name}-final"
+  # Disposable staging: no final snapshot (it would outlive the environment and keep costing).
+  skip_final_snapshot       = var.disposable
+  final_snapshot_identifier = var.disposable ? null : "${local.name}-final"
 
   performance_insights_enabled          = true
   performance_insights_kms_key_id       = aws_kms_key.data.arn
