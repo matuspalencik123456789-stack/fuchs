@@ -8,7 +8,7 @@ from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
-PROBLEM_BASE = "https://docs.adpilot.example/problems/"
+PROBLEM_BASE = "https://docs.kampely.example/problems/"
 
 
 class DomainError(Exception):

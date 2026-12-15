@@ -14,7 +14,7 @@ const MAX_BODY_BYTES = 2 * 1024 * 1024;
 
 function problem(status: number, code: string, detail: string) {
   return NextResponse.json(
-    { type: `https://docs.adpilot.example/problems/${code}`, title: detail, status, detail, code },
+    { type: `https://docs.kampely.example/problems/${code}`, title: detail, status, detail, code },
     { status, headers: { "content-type": "application/problem+json" } },
   );
 }

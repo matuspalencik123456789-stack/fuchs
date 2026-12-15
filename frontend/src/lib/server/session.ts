@@ -73,7 +73,15 @@ export async function getSession(): Promise<{ sid: string; session: SessionData 
 export async function destroySession(): Promise<SessionData | null> {
   const current = await getSession();
   const store = await cookies();
-  store.delete(config().sessionCookie);
+  // Not store.delete(name): that emits a Set-Cookie without Secure, which
+  // browsers reject for the __Host- prefix, so the cookie would survive logout.
+  store.set(config().sessionCookie, "", {
+    httpOnly: true,
+    secure: config().secureCookies,
+    sameSite: "lax",
+    path: "/",
+    maxAge: 0,
+  });
   if (current) await redis().del(redisKey(current.sid));
   return current?.session ?? null;
 }

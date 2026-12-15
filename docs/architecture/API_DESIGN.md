@@ -30,7 +30,7 @@
 
 ```json
 {
-  "type": "https://docs.adpilot.example/problems/invalid-state-transition",
+  "type": "https://docs.kampely.example/problems/invalid-state-transition",
   "title": "Invalid state transition",
   "status": 409,
   "detail": "Campaign must be APPROVED to publish; current status is PENDING_APPROVAL.",
