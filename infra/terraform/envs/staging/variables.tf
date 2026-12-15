@@ -188,6 +188,12 @@ variable "admin_allowed_cidrs" {
   description = "CIDRs allowed to reach the Keycloak admin console. Empty = admin console blocked at the ALB."
   type        = list(string)
   default     = []
+
+  validation {
+    # ALB listener rules accept at most 5 condition values (1 host + 2 paths + CIDRs).
+    condition     = length(var.admin_allowed_cidrs) <= 2
+    error_message = "At most 2 CIDRs fit in the ALB admin allow rule."
+  }
 }
 
 variable "enable_waf" {

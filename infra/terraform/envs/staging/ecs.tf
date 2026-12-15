@@ -121,7 +121,12 @@ module "web" {
   writable_paths                = ["/tmp", "/app/.next/cache"]
   container_health_check        = "wget -qO- http://127.0.0.1:3000/healthz || exit 1"
   environment = {
-    NODE_ENV       = "production"
+    NODE_ENV = "production"
+    # Next.js standalone binds to $HOSTNAME. The ECS awsvpc runtime sets
+    # HOSTNAME to the task's ip-… name, overriding the image's ENV, so the
+    # server would listen only on the ENI address and the 127.0.0.1 container
+    # health check would fail. An explicit task-definition value wins.
+    HOSTNAME       = "0.0.0.0"
     APP_URL        = local.app_url
     API_URL        = "http://api:8000"
     OIDC_ISSUER    = local.issuer
