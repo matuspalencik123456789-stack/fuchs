@@ -1,6 +1,6 @@
 # M1 Implementation Plan — real model providers
 
-* **Status**: Plan for review — **not started** · **Date**: 2026-11-30 · readiness reviewed 2026-12-15 (§9)
+* **Status**: **In progress** — step 1 done (2026-12-15) · **Date**: 2026-11-30 · readiness reviewed 2026-12-15 (§9)
 * **Builds on**: M0 (verified on AWS staging 2026-12-15; closing step and follow-ups in IMPLEMENTATION_ROADMAP.md §2a), ADR-0006, ADR-0007, ADR-0020, AI_MODEL_ROUTING.md, AI_DATA_HANDLING.md
 * **Hard constraint**: no real customer data reaches OpenAI or Gemini until Q-08 is closed. All AI tests use synthetic or controlled test data.
 
@@ -52,7 +52,7 @@ Each step ends green on all existing gates (89 backend tests, tenant sweep, E2E)
 | # | Step | Deliverables | Tests / exit criteria | Est. |
 |---|---|---|---|---|
 | 0 | **Prerequisites** | OpenAI and Google AI/Vertex accounts for *test usage*; keys stored as GitHub secrets in environment `ai-evals` and locally in `.env` (never in staging Secrets Manager until Q-08); budget caps set in provider consoles | Keys work for a synthetic hello-world call | 0.5 d + account lead time |
-| 1 | **Data-classification gate + redaction** (ADR-0020) | `ADP_AI_EXTERNAL_PROVIDERS`, `data_classification` on every call, `organizations.is_test_fixture` + `ai_external_processing_approved` (migration, platform-ops-only setters, audited), redaction module | Unit: each class × setting matrix; redaction property tests; integration: a normal org's agent run is refused with the gate set to `test-data-only`; tenant sweep still green | 2 d |
+| 1 | **Data-classification gate + redaction** (ADR-0020) — **done 2026-12-15** (ADR-0020 "Implementation") | `ADP_AI_EXTERNAL_PROVIDERS`, `data_classification` on every call, `organizations.is_test_fixture` + `ai_external_processing_approved` (migration, platform-ops-only setters, audited), redaction module | Unit: each class × setting matrix; redaction property tests; integration: a normal org's agent run is refused with the gate set to `test-data-only`; tenant sweep still green | 2 d |
 | 2 | **Router v2** | Provider protocol v2 with capabilities + normalised errors; jittered exponential retry honouring `Retry-After`; per-(provider, model) circuit breaker; per-call timeout and cancellation (ADK `abort_signal`); fallback chain rules; registry YAML loader with validation | Fault-injection unit tests via FakeProvider (429 with/without Retry-After, timeouts, 5xx bursts → breaker opens/half-opens, no fallback on InvalidRequest) | 3 d |
 | 3 | **Usage, cost, budgets** | `llm_calls` table (monthly partitions, RLS, `platform_ops_all`), cost computed from registry prices, `agent_runs` totals, per-run `TokenBudget`, per-org credit reservation in Redis (Lua atomic reserve/settle) with Postgres as source of truth and nightly reconciliation | Exact integer-micros cost tests; concurrent reservation test (no overspend under 20 parallel calls); schema lint + tenant sweep cover the new table | 3 d |
 | 4 | **Gemini provider** | `google-genai` client (Gemini API first; Vertex AI EU endpoint as config option for Q-08); tools, `response_schema`, system instruction, usage metadata (incl. cached tokens) | Contract tests on recorded synthetic responses; live smoke test (`AI_LIVE_TESTS=1`, synthetic data, nightly) | 2 d |

@@ -23,6 +23,9 @@ class Organization(Base):
     default_currency: Mapped[str] = mapped_column(server_default=text("'EUR'"))
     data_region: Mapped[str] = mapped_column(server_default=text("'eu'"))
     settings: Mapped[dict[str, Any]] = mapped_column(JSONB, server_default=text("'{}'::jsonb"))
+    # ADR-0020: platform-operator-only (DB trigger, migration 0007); read by the agent runtime.
+    is_test_fixture: Mapped[bool] = mapped_column(server_default=text("false"))
+    ai_external_processing_approved: Mapped[bool] = mapped_column(server_default=text("false"))
     row_version: Mapped[int] = mapped_column(server_default=text("1"))
     created_at: Mapped[datetime] = mapped_column(server_default=text("now()"))
     updated_at: Mapped[datetime] = mapped_column(server_default=text("now()"))

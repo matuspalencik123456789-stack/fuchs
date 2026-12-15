@@ -110,7 +110,7 @@ is tracked separately in STAGING_READINESS.md §6–§7.
 | Local stack: MinIO image `minio/minio:RELEASE.2025-09-07T16-13-09Z` (`infra/compose`) | could not be pulled during review (Docker Hub "repository does not exist", quay 401; observed through a proxy — confirm on a normal network). `make dev` may fail on a clean machine; CI is unaffected (it does not use MinIO) | replace with a maintained, digest-pinned S3-compatible image |
 | AWS verification gaps | Verified: real plan/apply, OIDC deploy token, RDS migrations, EMF extraction, alarms. Still open: plan role in CI, stalled-job recovery on AWS (worker killed mid-job), load test on RDS, RDS `db.t4g.micro` memory pressure, CloudWatch Logs KMS `AccessDenied` noise | follow-up windows |
 | Keycloak HIGH (Guava 33.6.0 → 33.7.2, CVE-2026-102554) | documented; no patched upstream image exists (not even nightly); options A–D in the findings report | Q-22 decision |
-| ADR-0020 data-classification gate | accepted; **enforcement planned for M1 step 1** | M1 (not started) |
+| ADR-0020 data-classification gate | **implemented in M1 step 1 (2026-12-15)**: router gate, redaction, operator-only org flags with audit; CloudWatch alarm on refusals not yet in Terraform | alarm: next staging window |
 | Q-08 AI data terms | **open**; no customer data to external models | CTO + Legal |
 
 ## 3. Release strategy

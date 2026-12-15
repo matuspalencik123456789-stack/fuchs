@@ -21,6 +21,7 @@ Script = Callable[[LlmRequest], LlmResponse]
 
 class FakeProvider:
     name = "fake"
+    external = False  # in-process and deterministic: always allowed by the ADR-0020 gate
 
     def __init__(self) -> None:
         self._scripts: dict[str, Script] = {}

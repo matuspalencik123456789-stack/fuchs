@@ -25,6 +25,13 @@ class RetryPolicy:
     backoff_seconds: tuple[int, ...] = (5, 30, 120)
     retry_on: tuple[type[BaseException], ...] = (Exception,)
 
+    def should_retry(self, error: BaseException, attempt: int) -> bool:
+        """Errors that declare `retryable = False` (e.g. a refused external model call,
+        ADR-0020) are never retried, whatever `retry_on` says."""
+        if getattr(error, "retryable", True) is False:
+            return False
+        return isinstance(error, self.retry_on) and attempt < self.max_attempts
+
     def delay_for(self, attempt: int) -> int:
         return self.backoff_seconds[min(attempt - 1, len(self.backoff_seconds) - 1)]
 

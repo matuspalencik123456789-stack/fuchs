@@ -6,6 +6,7 @@ from functools import lru_cache
 
 from adpilot.ai.model_router.providers.fake import FakeProvider
 from adpilot.ai.model_router.router import ModelRouter, Route
+from adpilot.core.config import get_settings
 
 
 @lru_cache
@@ -22,4 +23,5 @@ def get_router() -> ModelRouter:
     return ModelRouter(
         providers={"fake": get_fake_provider()},
         routes={"demo_brief": Route(task="demo_brief", candidates=("fake/demo-brief",), timeout_s=30)},
+        external_providers=get_settings().ai_external_providers,
     )

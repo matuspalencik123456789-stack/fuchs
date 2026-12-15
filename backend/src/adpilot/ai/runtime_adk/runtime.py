@@ -5,12 +5,15 @@
   * read-only tools bound to the tenant context by closure; a before_tool_callback
     enforces the per-agent allow-list and a tool-call budget;
   * structured output validated with Pydantic (one validation, no silent coercion);
-  * `agent_runs` row records input, output, models, tokens, status.
+  * `agent_runs` row records input, output, models, tokens, status;
+  * the router gets the run's data policy (ADR-0020) from the tenant: test-fixture orgs →
+    `controlled_test`, every other org → `customer`; a caller can only raise it.
 """
 
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import json
 import uuid
 from collections.abc import Callable, Sequence
@@ -24,8 +27,9 @@ from google.adk.sessions import InMemorySessionService
 from google.adk.tools.function_tool import FunctionTool
 from google.genai import types
 from pydantic import BaseModel, ValidationError
-from sqlalchemy import update
+from sqlalchemy import text, update
 
+from adpilot.ai.model_router.gate import DataClassification, DataPolicy
 from adpilot.ai.model_router.router import CallRecord, ModelRouter
 from adpilot.ai.models import AgentRun
 from adpilot.ai.runtime_adk.router_llm import RouterLlm
@@ -75,7 +79,10 @@ async def run_agent[InT: BaseModel, OutT: BaseModel](
     workflow_run_id: uuid.UUID | None = None,
     step_id: uuid.UUID | None = None,
     abort_signal: asyncio.Event | None = None,
+    data_classification: DataClassification | None = None,
 ) -> AgentResult[OutT]:
+    """`data_classification` can only raise what the tenant implies (e.g. mark data that
+    came from a customer even in a test-fixture org); it can never lower it."""
     ctx = require_context()
     run_id = new_id()
     tool_names = {t.__name__ for t in tools}
@@ -85,6 +92,14 @@ async def run_agent[InT: BaseModel, OutT: BaseModel](
         )
 
     async with get_database().transaction() as session:
+        # Raw SQL: the AI runtime must not import domain modules (import-linter contract).
+        # RLS shows only the current organization; no row → fail-closed default policy.
+        flags = (
+            await session.execute(
+                text("SELECT is_test_fixture, ai_external_processing_approved FROM app.organizations WHERE id = :id"),
+                {"id": ctx.organization_id},
+            )
+        ).one_or_none()
         session.add(
             AgentRun(
                 id=run_id,
@@ -103,7 +118,16 @@ async def run_agent[InT: BaseModel, OutT: BaseModel](
     async def _collect(record: CallRecord) -> None:
         calls.append(record)
 
-    scoped_router = ModelRouter(providers=router.providers, routes=router.routes, on_call=[*router.on_call, _collect])
+    policy = (
+        DataPolicy.for_tenant(
+            is_test_fixture=bool(flags.is_test_fixture),
+            external_processing_approved=bool(flags.ai_external_processing_approved),
+            requested=data_classification,
+        )
+        if flags is not None
+        else DataPolicy()
+    )
+    scoped_router = dataclasses.replace(router, on_call=[*router.on_call, _collect], data_policy=policy)
     tool_calls = 0
 
     def guard(tool: Any, args: dict[str, Any], tool_context: Any) -> dict[str, Any] | None:

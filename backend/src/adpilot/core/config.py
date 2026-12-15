@@ -23,6 +23,15 @@ class KmsProvider(StrEnum):
     AWS = "aws"  # AWS KMS customer-managed key (GenerateDataKey / Decrypt), deployed environments
 
 
+class AiExternalProviders(StrEnum):
+    """Which data may reach an external model provider (ADR-0020, AI_DATA_HANDLING.md §2).
+    The fake provider is always allowed; this only gates real providers."""
+
+    DISABLED = "disabled"  # default everywhere: external providers are never called
+    TEST_DATA_ONLY = "test-data-only"  # synthetic / controlled test data only (CI evals, local runs)
+    CUSTOMER_DATA = "customer-data"  # also customer data of approved orgs — only after Q-08 sign-off
+
+
 _LOCAL_KMS_ENVIRONMENTS = frozenset({Environment.LOCAL, Environment.CI})
 # A full KEY ARN only: a bare key id or alias would resolve in whatever account/region the
 # credentials point at, and an alias can be retargeted to another key. Rotation keeps the ARN.
@@ -59,6 +68,10 @@ class Settings(BaseSettings):
     # key ARN, and its region. Both required — no implicit default key, no guessing.
     kms_credentials_key_id: str | None = None
     aws_region: str | None = None
+
+    # ADR-0020 data-classification gate in the model router. Changing it is a reviewed,
+    # per-environment config change; `customer-data` stays off until Q-08 is closed.
+    ai_external_providers: AiExternalProviders = AiExternalProviders.DISABLED
 
     otel_enabled: bool = False
     otel_exporter_endpoint: str = "http://localhost:4318"

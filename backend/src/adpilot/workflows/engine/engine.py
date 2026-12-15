@@ -257,7 +257,7 @@ async def execute_step(step_id: uuid.UUID) -> None:
             "message": str(error)[:2000],
             "trace": "".join(traceback.format_exception_only(error))[:2000],
         }
-        if isinstance(error, spec.retry.retry_on) and attempt < spec.retry.max_attempts:
+        if spec.retry.should_retry(error, attempt):
             retry = WorkflowStep(
                 id=new_id(),
                 organization_id=run.organization_id,

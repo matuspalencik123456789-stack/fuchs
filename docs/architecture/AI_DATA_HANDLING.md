@@ -16,13 +16,13 @@ Until then, AI integration work (provider adapters, routing, structured outputs,
 
 Development of adapters and routing is **not** blocked (product owner decision).
 
-## 2. Technical enforcement (built in M1, step 1 of M1_PLAN.md)
+## 2. Technical enforcement (implemented in M1 step 1, 2026-12-15 — details in ADR-0020 "Implementation")
 
 | Control | Behaviour |
 |---|---|
 | `ADP_AI_EXTERNAL_PROVIDERS` (per environment) | `disabled` (default everywhere) → the router only accepts the fake provider. `test-data-only` → real providers allowed **only** for requests marked as test fixtures (CI eval jobs, local runs). `customer-data` → only after Q-08 sign-off, set per environment by a reviewed config change. |
 | Request data classification | Every model call carries `data_classification ∈ {synthetic, controlled_test, customer}`; the router refuses `customer` unless the environment allows it. Agent runtime sets it from the workflow's tenant (orgs flagged `is_test_fixture` → test data). |
-| Org flag | `organizations.ai_external_processing_approved` (default `false`), settable only by platform operators after the agency has accepted the AI processing terms (DPA annex). |
+| Org flags | `organizations.ai_external_processing_approved` (default `false`), settable only by platform operators after the agency has accepted the AI processing terms (DPA annex). `organizations.is_test_fixture` (default `false`), also platform-operator-only. Both enforced by a DB trigger that writes an audit entry; operators use `backend/scripts/set_ai_processing_flags.py`. |
 | Secrets | Provider API keys live in Secrets Manager `<env>/ai-providers`, created empty; filled only for environments allowed above. |
 | Logging | Prompts/outputs stored in `agent_runs` with retention limits; provider request ids logged; no prompts in application logs. |
 
@@ -43,7 +43,12 @@ Development of adapters and routing is **not** blocked (product owner decision).
 3. Person names on crawled pages: not reliably detectable → crawled text is limited to marketing pages
    (no `/team`, `/about-us/people`, `/contact` paths) and capped in length.
 4. Secrets patterns (API keys, tokens) → removed; a match also raises a security log event.
-5. Redaction is applied in the agent runtime, not in prompts, so every agent gets it.
+5. Redaction is applied in code, not in prompts: the model router redacts a copy of every request it sends
+   to an external provider (`backend/src/adpilot/ai/redaction.py`), so every agent gets it.
+6. Known limits (deterministic rules): addresses are found only with a street-type word and a house number
+   (`Hauptstraße 12`, `Hlavná ulica 5`, `12 Main Street`), not `Hlavná 12`; phone numbers need 9–15 digits and
+   an international prefix, a leading 0 or a US layout; IBANs are matched by shape. False positives only
+   remove context; false negatives are why crawled text stays limited to marketing pages (rule 3).
 
 ## 5. Q-08 verification checklist (all items open — evidence to be attached by the owner)
 
