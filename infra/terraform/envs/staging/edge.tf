@@ -129,7 +129,11 @@ resource "aws_lb_listener" "https" {
 }
 
 locals {
-  keycloak_admin_paths = ["/admin", "/admin/*", "/realms/master", "/realms/master/*"]
+  # An ALB rule allows at most 5 condition values in total. The allow rule
+  # spends 1 on the host and 2 here, which leaves room for 2 CIDRs (enforced
+  # in variables.tf). "/admin*" and "/realms/master*" cover the same URLs as
+  # the exact + "/*" pairs: Keycloak serves nothing else under those prefixes.
+  keycloak_admin_paths = ["/admin*", "/realms/master*"]
 }
 
 # Keycloak admin console + master realm: only from allow-listed CIDRs (if any)…

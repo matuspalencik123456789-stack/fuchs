@@ -153,8 +153,18 @@ variable "db_multi_az" {
 }
 
 variable "db_backup_retention_days" {
-  type    = number
-  default = 7 # backup storage up to the DB size is free; Trivy AVD-AWS-0077 requires > 1
+  description = <<-EOT
+    Automated backup (PITR) retention. 1 day in staging: the AWS Free account plan rejects more
+    (CreateDBInstance -> FreeTierRestrictionError "backup retention period exceeds the maximum
+    available to free tier customers", observed 2026-12-15). Production (own account, paid plan)
+    must use >= 7.
+  EOT
+  type        = number
+  default     = 1
+  validation {
+    condition     = var.db_backup_retention_days >= 1
+    error_message = "Automated backups must stay enabled (>= 1 day)."
+  }
 }
 
 variable "deletion_protection" {
@@ -178,6 +188,12 @@ variable "admin_allowed_cidrs" {
   description = "CIDRs allowed to reach the Keycloak admin console. Empty = admin console blocked at the ALB."
   type        = list(string)
   default     = []
+
+  validation {
+    # ALB listener rules accept at most 5 condition values (1 host + 2 paths + CIDRs).
+    condition     = length(var.admin_allowed_cidrs) <= 2
+    error_message = "At most 2 CIDRs fit in the ALB admin allow rule."
+  }
 }
 
 variable "enable_waf" {

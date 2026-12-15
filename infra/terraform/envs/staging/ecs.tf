@@ -121,7 +121,12 @@ module "web" {
   writable_paths                = ["/tmp", "/app/.next/cache"]
   container_health_check        = "wget -qO- http://127.0.0.1:3000/healthz || exit 1"
   environment = {
-    NODE_ENV       = "production"
+    NODE_ENV = "production"
+    # Next.js standalone binds to $HOSTNAME. The ECS awsvpc runtime sets
+    # HOSTNAME to the task's ip-… name, overriding the image's ENV, so the
+    # server would listen only on the ENI address and the 127.0.0.1 container
+    # health check would fail. An explicit task-definition value wins.
+    HOSTNAME       = "0.0.0.0"
     APP_URL        = local.app_url
     API_URL        = "http://api:8000"
     OIDC_ISSUER    = local.issuer
@@ -161,7 +166,7 @@ module "api" {
   environment                   = local.backend_env
   secrets                       = local.backend_secrets
   secret_arns                   = [local.secret_arn["db-app"], local.secret_arn["redis"]]
-  task_role_policy_json         = data.aws_iam_policy_document.api_task.json
+  task_role_policies            = { app = data.aws_iam_policy_document.api_task.json }
   cluster_arn                   = local.common.cluster_arn
   subnet_ids                    = local.common.subnet_ids
   assign_public_ip              = local.common.assign_public_ip
@@ -187,7 +192,7 @@ module "worker" {
   environment              = local.backend_env
   secrets                  = local.backend_secrets
   secret_arns              = [local.secret_arn["db-app"], local.secret_arn["redis"]]
-  task_role_policy_json    = data.aws_iam_policy_document.worker_task.json
+  task_role_policies       = { app = data.aws_iam_policy_document.worker_task.json }
   cluster_arn              = local.common.cluster_arn
   subnet_ids               = local.common.subnet_ids
   assign_public_ip         = local.common.assign_public_ip
