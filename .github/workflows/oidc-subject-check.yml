@@ -41,7 +41,7 @@ jobs:
       # sts:GetCallerIdentity is called; it needs no IAM permission and changes nothing.
       - name: Assume the plan role via OIDC
         if: vars.AWS_ACCOUNT_ID != ''
-        uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4.3.1
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
         with:
           role-to-assume: arn:aws:iam::${{ vars.AWS_ACCOUNT_ID }}:role/adpilot/adpilot-gha-terraform-plan
           aws-region: eu-central-1
@@ -73,7 +73,7 @@ jobs:
           PY
       - name: Assume the apply role via OIDC (environment staging)
         if: vars.AWS_TERRAFORM_APPLY_ROLE_ARN != ''
-        uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4.3.1
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
         with:
           role-to-assume: ${{ vars.AWS_TERRAFORM_APPLY_ROLE_ARN }}
           aws-region: eu-central-1
