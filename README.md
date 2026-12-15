@@ -1,4 +1,8 @@
-# ADPILOT
+# Kampely
+
+> Product name **Kampely** (renamed 2026-12-15 — "ADPILOT" is used by an existing company in the Czech
+> Republic). `adpilot` remains the internal code name: Python package, AWS resources, IAM paths,
+> Keycloak realm id, env prefix `ADP_` (ADR-0021).
 
 Multi-tenant, AI-assisted advertising operations platform for agencies (Google Ads, Meta Ads, TikTok Ads).
 

@@ -34,7 +34,7 @@ def create_app(settings: Settings | None = None, verifier: JwtVerifier | None = 
         await get_database().dispose()
 
     app = FastAPI(
-        title="ADPILOT API", version="0.1.0", lifespan=lifespan, docs_url=None if settings.is_production else "/docs"
+        title="Kampely API", version="0.1.0", lifespan=lifespan, docs_url=None if settings.is_production else "/docs"
     )
     app.state.settings = settings
     app.state.jwt_verifier = verifier or JwtVerifier(

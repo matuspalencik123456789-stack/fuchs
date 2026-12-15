@@ -94,7 +94,7 @@ async def ssrf_safe_fetch(
     allowed_content_types: tuple[str, ...] = DEFAULT_CONTENT_TYPES,
     resolver: Resolver = system_resolver,
     transport: httpx.AsyncBaseTransport | None = None,
-    user_agent: str = "ADPILOT-Fetcher/1.0",
+    user_agent: str = "Kampely-Fetcher/1.0",
 ) -> FetchResult:
     current = url
     async with httpx.AsyncClient(
