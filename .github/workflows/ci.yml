@@ -104,6 +104,11 @@ jobs:
         with:
           persist-credentials: false
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+      # Busts the cached OS-upgrade layer at least daily, so newly fixed packages are installed
+      # (otherwise the fixable-HIGH gate fails on a stale cache, or worse, passes on old scans).
+      - name: OS patch date
+        id: patch
+        run: echo "date=$(date -u +%Y-%m-%d)" >> "$GITHUB_OUTPUT"
       - name: Build
         uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
@@ -114,6 +119,7 @@ jobs:
           tags: adpilot-${{ matrix.name }}:ci
           build-args: |
             BASE_REGISTRY=mirror.gcr.io/library
+            OS_PATCH_DATE=${{ steps.patch.outputs.date }}
           cache-from: type=gha,scope=${{ matrix.name }}
           cache-to: type=gha,mode=max,scope=${{ matrix.name }}
       - name: Smoke test (runs as non-root)

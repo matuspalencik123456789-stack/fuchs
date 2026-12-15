@@ -16,7 +16,10 @@ RUN uv sync --frozen --no-dev
 FROM ${BASE_REGISTRY}/python:3.13-slim@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
 # pip is not needed at runtime (dependencies live in /app/.venv) and vendors
 # libraries that scanners flag; remove it to shrink the attack surface.
-RUN apt-get update && apt-get upgrade -y --no-install-recommends && rm -rf /var/lib/apt/lists/* \
+# OS_PATCH_DATE (CI passes today's date) invalidates the build cache for this layer at least
+# daily; without it a cached layer keeps shipping packages fixed upstream since.
+ARG OS_PATCH_DATE=unset
+RUN echo "os patches as of ${OS_PATCH_DATE}" && apt-get update && apt-get upgrade -y --no-install-recommends && rm -rf /var/lib/apt/lists/* \
     && python -m pip uninstall -y pip && rm -rf /root/.cache \
     && useradd --system --uid 10001 --no-create-home adpilot
 WORKDIR /app

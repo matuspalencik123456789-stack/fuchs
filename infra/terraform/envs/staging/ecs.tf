@@ -161,7 +161,7 @@ module "api" {
   environment                   = local.backend_env
   secrets                       = local.backend_secrets
   secret_arns                   = [local.secret_arn["db-app"], local.secret_arn["redis"]]
-  task_role_policy_json         = data.aws_iam_policy_document.api_task.json
+  task_role_policies            = { app = data.aws_iam_policy_document.api_task.json }
   cluster_arn                   = local.common.cluster_arn
   subnet_ids                    = local.common.subnet_ids
   assign_public_ip              = local.common.assign_public_ip
@@ -187,7 +187,7 @@ module "worker" {
   environment              = local.backend_env
   secrets                  = local.backend_secrets
   secret_arns              = [local.secret_arn["db-app"], local.secret_arn["redis"]]
-  task_role_policy_json    = data.aws_iam_policy_document.worker_task.json
+  task_role_policies       = { app = data.aws_iam_policy_document.worker_task.json }
   cluster_arn              = local.common.cluster_arn
   subnet_ids               = local.common.subnet_ids
   assign_public_ip         = local.common.assign_public_ip

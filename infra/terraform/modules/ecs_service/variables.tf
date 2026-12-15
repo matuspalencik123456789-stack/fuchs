@@ -53,10 +53,10 @@ variable "secrets_kms_key_arns" {
   default = []
 }
 
-variable "task_role_policy_json" {
-  description = "Inline policy for the task (application) role; null = no AWS permissions."
-  type        = string
-  default     = null
+variable "task_role_policies" {
+  description = "Inline policies for the task (application) role: name => policy JSON. Keys must be static strings (plan-time known); {} = no AWS permissions."
+  type        = map(string)
+  default     = {}
 }
 
 variable "subnet_ids" {
