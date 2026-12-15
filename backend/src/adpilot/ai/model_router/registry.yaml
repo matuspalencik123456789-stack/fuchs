@@ -1,0 +1,24 @@
+# Model registry (AI_MODEL_ROUTING.md §3). Validated at worker startup (registry.py).
+# Override per environment with ADP_AI_REGISTRY_PATH.
+#
+# Only the in-process fake models are listed until M1 step 8 picks concrete OpenAI / Gemini
+# models from eval results. Prices: USD micros per million tokens.
+
+models:
+  - id: fake/demo-brief
+    provider: fake
+    capabilities: [text, tools, json_schema]
+    context_window: 128000
+    max_output_tokens: 8192
+    price: {input_per_mtok_usd_micros: 0, output_per_mtok_usd_micros: 0}
+    regions: [eu]
+    status: active
+
+aliases:
+  demo_default: fake/demo-brief
+
+task_classes:
+  demo_brief:
+    primary: demo_default
+    timeout_s: 30
+    requires: [text, tools, json_schema]

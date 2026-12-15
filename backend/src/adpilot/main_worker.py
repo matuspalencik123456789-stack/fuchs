@@ -17,6 +17,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 
+from adpilot.ai.model_router.config import get_router
 from adpilot.core.config import get_settings
 from adpilot.core.db import get_database
 from adpilot.core.jobs import QUEUES, job_app
@@ -28,6 +29,7 @@ async def _main(queues: list[str], concurrency: int, name: str) -> None:
     settings = get_settings()
     configure_logging(settings.log_level, settings.log_json)
     configure_telemetry(settings, engine=get_database().engine)  # traces for job DB work when enabled
+    get_router()  # load + validate the model registry now: a bad registry fails the deploy, not a run
     async with job_app.open_async():
         await job_app.run_worker_async(queues=queues, concurrency=concurrency, name=name, wait=True)
 

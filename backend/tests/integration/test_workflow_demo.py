@@ -85,7 +85,9 @@ async def test_transient_model_failure_is_retried(client, new_org, run_worker, s
     org = await new_org()
     c = await create_client(client, org)
     await run_worker()  # drain jobs left by other tests
-    get_fake_provider().failures["demo-brief"] = 1  # first model call fails transiently
+    # The router retries a transient error twice on the same model (max_retries=2) and the demo
+    # route has no fallback, so three failures exhaust it → ModelUnavailable → workflow-level retry.
+    get_fake_provider().failures["demo-brief"] = 3
     run_id = (await _start(client, org, c["id"], org.owner)).json()["workflow_run_id"]
     await run_worker()
     # the failed attempt schedules attempt 2 with a backoff; make it due now

@@ -33,6 +33,10 @@ flowchart LR
 
 ## 3. Model registry
 
+Implemented as `backend/src/adpilot/ai/model_router/registry.yaml` + `registry.py` (M1 step 2): strict
+schema (unknown keys rejected), validated at worker startup; `ADP_AI_REGISTRY_PATH` overrides the file per
+environment. The `model_registry` DB mirror and tenant data-residency filtering are not built yet.
+
 Configuration (YAML in repo, loaded at startup, overridable per environment; DB table `model_registry` mirrors it for admin display):
 
 ```yaml
@@ -83,6 +87,10 @@ Concrete model ids are **not fixed in this document** because they change faster
 | Not LLM at all | Budget math, guardrails, validation, aggregations, char-limit checks, scheduling, currency conversion | Deterministic code |
 
 ## 5. Execution policy
+
+Implemented in `backend/src/adpilot/ai/model_router/router.py` (M1 step 2); the error → retry /
+fallback / breaker table is in `errors.py`, the breaker in `breaker.py`. Breaker state is per worker
+process. A `Retry-After` longer than 20 s goes straight to the fallback instead of waiting.
 
 * **Timeouts**: per task class (above); overall agent deadline in `AgentContext`.
 * **Retries**: transient errors (429 with retry-after, 5xx, network) → up to 2 retries with jittered exponential backoff on the same model, honouring `Retry-After`; then **fallback** to next candidate (different provider preferred). Non-transient (400 invalid request, content policy refusal, context length) → no retry; context-length → try the long-context fallback if configured.

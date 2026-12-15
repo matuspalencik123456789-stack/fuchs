@@ -30,7 +30,7 @@ from pydantic import BaseModel, ValidationError
 from sqlalchemy import text, update
 
 from adpilot.ai.model_router.gate import DataClassification, DataPolicy
-from adpilot.ai.model_router.router import CallRecord, ModelRouter
+from adpilot.ai.model_router.router import CallRecord, ModelCallCancelled, ModelRouter
 from adpilot.ai.models import AgentRun
 from adpilot.ai.runtime_adk.router_llm import RouterLlm
 from adpilot.core.db import get_database
@@ -127,7 +127,9 @@ async def run_agent[InT: BaseModel, OutT: BaseModel](
         if flags is not None
         else DataPolicy()
     )
-    scoped_router = dataclasses.replace(router, on_call=[*router.on_call, _collect], data_policy=policy)
+    scoped_router = dataclasses.replace(
+        router, on_call=[*router.on_call, _collect], data_policy=policy, abort=abort_signal or router.abort
+    )
     tool_calls = 0
 
     def guard(tool: Any, args: dict[str, Any], tool_context: Any) -> dict[str, Any] | None:
@@ -155,13 +157,17 @@ async def run_agent[InT: BaseModel, OutT: BaseModel](
     final_text: str | None = None
     status, output_json, errors = "failed", None, None
     try:
-        async for event in runner.run_async(
-            user_id=user_id, session_id=adk_session.id, new_message=message, abort_signal=abort_signal
-        ):
-            if event.is_final_response() and event.content and event.content.parts:
-                texts = [p.text for p in event.content.parts if p.text and not p.thought]
-                if texts:
-                    final_text = "".join(texts)
+        try:
+            async for event in runner.run_async(
+                user_id=user_id, session_id=adk_session.id, new_message=message, abort_signal=abort_signal
+            ):
+                if event.is_final_response() and event.content and event.content.parts:
+                    texts = [p.text for p in event.content.parts if p.text and not p.thought]
+                    if texts:
+                        final_text = "".join(texts)
+        except ModelCallCancelled as exc:  # the router stopped an in-flight call on abort
+            status = "cancelled"
+            raise asyncio.CancelledError("agent run aborted") from exc
         if abort_signal is not None and abort_signal.is_set():
             status = "cancelled"
             raise asyncio.CancelledError("agent run aborted")

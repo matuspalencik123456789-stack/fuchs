@@ -14,7 +14,7 @@ from google.adk.models.llm_request import LlmRequest
 from google.adk.models.llm_response import LlmResponse
 from google.genai import types
 
-from adpilot.ai.model_router.router import TransientModelError
+from adpilot.ai.model_router.errors import ServerError
 
 Script = Callable[[LlmRequest], LlmResponse]
 
@@ -25,7 +25,10 @@ class FakeProvider:
 
     def __init__(self) -> None:
         self._scripts: dict[str, Script] = {}
-        self.failures: dict[str, int] = {}  # model -> number of transient failures to inject
+        self.failures: dict[str, int] = {}  # model -> number of ServerErrors to inject
+        # model -> errors to raise, in order, before the script answers (fault-injection tests)
+        self.faults: dict[str, list[BaseException]] = {}
+        self.delays: dict[str, float] = {}  # model -> seconds to sleep before answering
         self.calls: list[tuple[str, LlmRequest]] = []
 
     def register(self, model: str, script: Script) -> None:
@@ -33,15 +36,17 @@ class FakeProvider:
 
     async def generate(self, model: str, request: LlmRequest) -> LlmResponse:
         self.calls.append((model, request))
-        delay = float(os.environ.get("ADP_FAKE_MODEL_DELAY_SECONDS", "0"))  # crash-recovery tests
+        delay = self.delays.get(model) or float(os.environ.get("ADP_FAKE_MODEL_DELAY_SECONDS", "0"))
         if delay:
             await asyncio.sleep(delay)
+        if self.faults.get(model):
+            raise self.faults[model].pop(0)
         if self.failures.get(model, 0) > 0:
             self.failures[model] -= 1
-            raise TransientModelError(f"injected failure for {model}")
+            raise ServerError(f"injected failure for {model}")
         script = self._scripts.get(model)
         if script is None:
-            raise TransientModelError(f"no script for fake model {model}")
+            raise ServerError(f"no script for fake model {model}")
         return script(request)
 
 

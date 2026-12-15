@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from enum import StrEnum
 from functools import lru_cache
+from pathlib import Path
 
 from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -72,6 +73,8 @@ class Settings(BaseSettings):
     # ADR-0020 data-classification gate in the model router. Changing it is a reviewed,
     # per-environment config change; `customer-data` stays off until Q-08 is closed.
     ai_external_providers: AiExternalProviders = AiExternalProviders.DISABLED
+    # Model registry YAML (models, tier aliases, task classes); default: the packaged registry.yaml.
+    ai_registry_path: Path | None = None
 
     otel_enabled: bool = False
     otel_exporter_endpoint: str = "http://localhost:4318"
