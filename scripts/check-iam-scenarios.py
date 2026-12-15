@@ -259,6 +259,10 @@ def cases() -> list[Case]:
             "DENY",
         ),
         Case("apply", "s3:PutBucketPolicy", STATE_BUCKET, "DENY"),
+        # RDS log export group: managed by Terraform (retention + KMS), only the staging instance's
+        Case("apply", "logs:CreateLogGroup", f"arn:aws:logs:eu-central-1:{ACCOUNT}:log-group:/aws/rds/instance/adpilot-staging/postgresql", "ALLOW"),
+        Case("apply", "logs:CreateLogGroup", f"arn:aws:logs:eu-central-1:{ACCOUNT}:log-group:/aws/rds/instance/other-db/postgresql", "DENY", why="no other RDS instance's group"),
+        Case("apply", "logs:CreateLogGroup", f"arn:aws:logs:eu-central-1:{ACCOUNT}:log-group:/aws/lambda/x", "DENY", why="no foreign log groups"),
         Case(
             "apply",
             "kms:ScheduleKeyDeletion",

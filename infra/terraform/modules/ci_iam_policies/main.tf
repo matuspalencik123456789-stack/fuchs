@@ -248,6 +248,9 @@ locals {
     { Sid = "EcrProjectRepos", Effect = "Allow", Action = "ecr:*", Resource = "arn:${local.partition}:ecr:${var.region}:${local.account_id}:repository/adpilot/*" },
     { Sid = "EcrAccountLevel", Effect = "Allow", Action = ["ecr:GetAuthorizationToken", "ecr:DescribeRegistry"], Resource = "*" },
     { Sid = "ProjectLogGroups", Effect = "Allow", Action = "logs:*", Resource = ["arn:${local.partition}:logs:${var.region}:${local.account_id}:log-group:/adpilot/*", "arn:${local.partition}:logs:${var.region}:${local.account_id}:log-group:/adpilot/*:*"] },
+    # RDS log export writes to a fixed AWS name; managing it in Terraform gives it retention + KMS
+    # and lets destroy remove it. Scoped to the staging instance's group only.
+    { Sid = "RdsExportLogGroup", Effect = "Allow", Action = "logs:*", Resource = ["arn:${local.partition}:logs:${var.region}:${local.account_id}:log-group:/aws/rds/instance/adpilot-staging/postgresql", "arn:${local.partition}:logs:${var.region}:${local.account_id}:log-group:/aws/rds/instance/adpilot-staging/postgresql:*"] },
     { Sid = "LogGroupDiscovery", Effect = "Allow", Action = ["logs:DescribeLogGroups"], Resource = "*" },
     {
       Sid    = "StagingSecrets" # incl. the RDS-managed master secret created during CreateDBInstance
