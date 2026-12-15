@@ -75,6 +75,9 @@ class Settings(BaseSettings):
     ai_external_providers: AiExternalProviders = AiExternalProviders.DISABLED
     # Model registry YAML (models, tier aliases, task classes); default: the packaged registry.yaml.
     ai_registry_path: Path | None = None
+    # Monthly AI spend limit per organization (USD micros) unless the org has its own
+    # (organizations.ai_monthly_spend_limit_micros_usd, operator-set). 0 = priced models refused.
+    ai_default_monthly_spend_limit_micros_usd: int = Field(default=0, ge=0)
 
     otel_enabled: bool = False
     otel_exporter_endpoint: str = "http://localhost:4318"

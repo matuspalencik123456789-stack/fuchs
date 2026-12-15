@@ -24,6 +24,7 @@ from typing import Annotated, Literal, Self
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from adpilot.ai.model_router.budget import Pricing
 from adpilot.ai.model_router.router import CandidateInfo, Route
 
 DEFAULT_REGISTRY = Path(__file__).with_name("registry.yaml")
@@ -51,6 +52,13 @@ class Price(_Strict):
     input_per_mtok_usd_micros: Micros
     output_per_mtok_usd_micros: Micros
     cached_input_per_mtok_usd_micros: Micros | None = None
+
+    def pricing(self) -> Pricing:
+        return Pricing(
+            input_per_mtok=self.input_per_mtok_usd_micros,
+            output_per_mtok=self.output_per_mtok_usd_micros,
+            cached_input_per_mtok=self.cached_input_per_mtok_usd_micros,
+        )
 
     @model_validator(mode="after")
     def _cached_not_dearer(self) -> Self:
@@ -151,6 +159,8 @@ class Registry(_Strict):
                     c: CandidateInfo(
                         context_window=self.model(c).context_window,
                         capabilities=frozenset(cap.value for cap in self.model(c).capabilities),
+                        pricing=self.model(c).price.pricing(),
+                        max_output_tokens=self.model(c).max_output_tokens,
                     )
                     for c in candidates
                 },

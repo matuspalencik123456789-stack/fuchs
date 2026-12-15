@@ -15,7 +15,12 @@ Task-class routing over an ordered candidate list. Providers speak ADK's
    than `Backoff.max_retry_after_s` goes straight to the fallback); then the next candidate.
    AuthError → next candidate. ContextTooLong → only a larger-context candidate.
    InvalidRequest / ContentFiltered → raised, never retried or answered elsewhere.
-Every attempt is reported to the `on_call` hooks (usage ledger, run totals).
+6. M1 step 3: before each attempt the per-run `RunBudget` is checked, and for a priced model
+   the estimated maximum cost (pessimistic input estimate + max output tokens) is reserved
+   against the org's monthly limit (`SpendGuard`, atomic in Redis); after the attempt the
+   reservation is settled with the actual cost (0 when the provider returned an error).
+   A priced model without a tenant or spend guard is refused (fail closed).
+Every attempt is reported to the `on_call` hooks (usage ledger, run totals) with its cost.
 """
 
 from __future__ import annotations
@@ -23,6 +28,7 @@ from __future__ import annotations
 import asyncio
 import random
 import time
+import uuid
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Protocol
@@ -32,6 +38,16 @@ from google.adk.models.llm_request import LlmRequest
 from google.adk.models.llm_response import LlmResponse
 
 from adpilot.ai.model_router.breaker import BreakerRegistry
+from adpilot.ai.model_router.budget import (
+    DEFAULT_MAX_OUTPUT_TOKENS,
+    Pricing,
+    Reservation,
+    RunBudget,
+    RunBudgetExceeded,
+    SpendGuard,
+    SpendLimitExceeded,
+    estimate_input_tokens,
+)
 from adpilot.ai.model_router.errors import (
     AuthError,
     ContentFiltered,
@@ -67,7 +83,9 @@ __all__ = [
     "ProviderTimeout",
     "RateLimited",
     "Route",
+    "RunBudgetExceeded",
     "ServerError",
+    "SpendLimitExceeded",
     "TransientModelError",
     "required_capabilities",
 ]
@@ -89,6 +107,8 @@ class CandidateInfo:
 
     context_window: int | None = None
     capabilities: frozenset[str] | None = None
+    pricing: Pricing | None = None  # None = free (in-process fake models)
+    max_output_tokens: int | None = None
 
 
 @dataclass(frozen=True, slots=True, eq=False)
@@ -123,9 +143,10 @@ class CallRecord:
     tokens_in: int = 0
     tokens_out: int = 0
     tokens_cached: int = 0
+    cost_micros_usd: int = 0
     latency_ms: int = 0
     # ok | transient_error | auth_error | context_too_long | invalid_request | content_filtered
-    # | refused | circuit_open | cancelled
+    # | refused | circuit_open | cancelled | spend_limit | run_budget
     status: str = "ok"
     fallback_of: str | None = None
     attempt: int = 1
@@ -175,6 +196,11 @@ class ModelRouter:
     abort: asyncio.Event | None = None
     sleep: Callable[[float], Awaitable[None]] = asyncio.sleep
     rng: random.Random = field(default_factory=random.Random)
+    # Per-run (set by the agent runtime on its scoped copy).
+    tenant: uuid.UUID | None = None
+    spend: SpendGuard | None = None
+    spend_limit_micros: int = 0
+    run_budget: RunBudget | None = None
 
     async def generate(self, task: str, request: LlmRequest) -> LlmResponse:
         route = self.routes.get(task)
@@ -204,9 +230,22 @@ class ModelRouter:
                 continue
             for attempt in range(1, route.max_retries + 2):
                 record = self._record(task, model_id, previous, attempt=attempt, redactions=redactions)
+                try:
+                    reservation = await self._reserve(route, info, outgoing)
+                except (RunBudgetExceeded, SpendLimitExceeded) as exc:
+                    breaker.release()
+                    record.status = "run_budget" if isinstance(exc, RunBudgetExceeded) else "spend_limit"
+                    record.error_type = type(exc).__name__
+                    await self._emit(record)
+                    raise
                 started = time.monotonic()
                 try:
-                    response = await self._call(provider, model, outgoing, route.timeout_s)
+                    cost = 0
+                    try:
+                        response = await self._call(provider, model, outgoing, route.timeout_s)
+                        cost = self._cost(info, response)
+                    finally:
+                        await self._settle(reservation, cost)  # failed calls are not billed: 0
                 except TransientModelError as exc:
                     breaker.record(False)
                     await self._failed(record, started, "transient_error", exc)
@@ -248,6 +287,9 @@ class ModelRouter:
                     record.tokens_in = usage.prompt_token_count or 0
                     record.tokens_out = usage.candidates_token_count or 0
                     record.tokens_cached = usage.cached_content_token_count or 0
+                record.cost_micros_usd = cost
+                if self.run_budget is not None:
+                    self.run_budget.add_tokens(record.tokens_in + record.tokens_out)
                 await self._emit(record)
                 return response
             previous = model_id
@@ -295,6 +337,37 @@ class ModelRouter:
             # Count only — the value never reaches a log line.
             log.warning("security.secret_in_model_input", task=task, model_id=model_id, count=counts[SECRET])
         return outgoing, dict(counts)
+
+    async def _reserve(self, route: Route, info: CandidateInfo, request: LlmRequest) -> Reservation | None:
+        if self.run_budget is not None:
+            self.run_budget.before_call()
+        if info.pricing is None:
+            return None
+        max_out = route.max_output_tokens or info.max_output_tokens or DEFAULT_MAX_OUTPUT_TOKENS
+        estimate = info.pricing.cost_micros(estimate_input_tokens(request), max_out)
+        if estimate == 0:
+            return None
+        if self.spend is None or self.tenant is None:
+            raise SpendLimitExceeded("a priced model needs a tenant and a spend guard (none configured)")
+        return await self.spend.reserve(self.tenant, estimate, self.spend_limit_micros)
+
+    async def _settle(self, reservation: Reservation | None, cost: int) -> None:
+        if reservation is None or self.spend is None:
+            return
+        try:
+            await self.spend.settle(reservation, cost)
+        except Exception as exc:  # noqa: BLE001 - a paid answer must not be thrown away
+            # The ledger row (Postgres) is still written; nightly reconciliation corrects Redis.
+            log.error("ai_spend.settle_failed", reservation=reservation.reservation_id, cost=cost, error=repr(exc))
+
+    @staticmethod
+    def _cost(info: CandidateInfo, response: LlmResponse) -> int:
+        usage = response.usage_metadata
+        if info.pricing is None or usage is None:
+            return 0
+        return info.pricing.cost_micros(
+            usage.prompt_token_count or 0, usage.candidates_token_count or 0, usage.cached_content_token_count or 0
+        )
 
     async def _call(self, provider: ModelProvider, model: str, request: LlmRequest, timeout_s: float) -> LlmResponse:
         if self.abort is not None and self.abort.is_set():

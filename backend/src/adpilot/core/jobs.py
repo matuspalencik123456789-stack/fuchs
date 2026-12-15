@@ -37,7 +37,7 @@ def _conninfo() -> str:
 
 job_app = procrastinate.App(
     connector=procrastinate.PsycopgConnector(conninfo=_conninfo()),
-    import_paths=["adpilot.workflows.engine.tasks"],
+    import_paths=["adpilot.workflows.engine.tasks", "adpilot.ai.model_router.tasks"],
 )
 
 

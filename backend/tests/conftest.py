@@ -17,5 +17,7 @@ os.environ["ADP_DB_URL"] = f"postgresql+psycopg://adpilot_app:app@{PG_HOST}:{PG_
 os.environ["ADP_DB_MIGRATOR_URL"] = f"postgresql+psycopg://adpilot_migrator:migrator@{PG_HOST}:{PG_PORT}/{TEST_DB}"
 os.environ["ADP_OIDC_ISSUER"] = "https://idp.test/realms/adpilot"
 os.environ["ADP_OIDC_AUDIENCE"] = "adpilot-api"
+# Redis DB 15 so a developer's local Redis (DB 0) is never flushed by the tests.
+os.environ["ADP_REDIS_URL"] = os.environ.get("ADP_TEST_REDIS_URL", f"redis://{PG_HOST}:6379/15")
 os.environ["ADP_LOG_JSON"] = "false"
 os.environ["ADP_LOG_LEVEL"] = "WARNING"

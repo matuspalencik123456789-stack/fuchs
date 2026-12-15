@@ -111,8 +111,9 @@ async def test_script_sets_flags_with_hash_chained_audit(new_org, ops_url, app_u
     result = flags_cli.set_flags(
         ops_url, org.id, operator="jane (platform ops)", reason="M1 eval fixture", is_test_fixture=True
     )
-    assert result["before"] == {"is_test_fixture": False, "ai_external_processing_approved": False}
-    assert result["after"] == {"is_test_fixture": True, "ai_external_processing_approved": False}
+    none = {"ai_monthly_spend_limit_micros_usd": None}
+    assert result["before"] == {"is_test_fixture": False, "ai_external_processing_approved": False, **none}
+    assert result["after"] == {"is_test_fixture": True, "ai_external_processing_approved": False, **none}
     assert _flags(superuser_conn, org.id) == (True, False)
 
     slug = superuser_conn.execute("SELECT slug FROM app.organizations WHERE id = %s", (org.id,)).fetchone()[0]
@@ -121,10 +122,11 @@ async def test_script_sets_flags_with_hash_chained_audit(new_org, ops_url, app_u
 
     entries = _audit(superuser_conn, org.id)
     assert [e[0] for e in entries] == ["platform_operator", "platform_operator"]
-    assert entries[0][1] == {"is_test_fixture": False, "ai_external_processing_approved": False}
+    assert entries[0][1] == {"is_test_fixture": False, "ai_external_processing_approved": False, **none}
     assert entries[0][2] == {
         "is_test_fixture": True,
         "ai_external_processing_approved": False,
+        **none,
         "operator": "jane (platform ops)",
         "reason": "M1 eval fixture",
     }

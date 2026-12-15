@@ -13,6 +13,8 @@ hash-chained audit log in the same transaction.
   holds data of a real agency or client.
 * --external-processing-approved true: only after Q-08 is closed and the agency accepted the AI
   processing terms (AI_DATA_HANDLING.md §5).
+* --monthly-spend-limit-micros-usd N | default: the org's monthly AI spend limit (M1 step 3);
+  `default` falls back to ADP_AI_DEFAULT_MONTHLY_SPEND_LIMIT_MICROS_USD.
 """
 
 from __future__ import annotations
@@ -26,7 +28,20 @@ from typing import Any
 import psycopg
 
 OPS_ROLE = "adpilot_platform_ops"
-FLAGS = ("is_test_fixture", "ai_external_processing_approved")
+FLAGS = ("is_test_fixture", "ai_external_processing_approved", "ai_monthly_spend_limit_micros_usd")
+UNCHANGED: Any = object()  # sentinel: None means "back to the environment default" for the limit
+
+
+def _limit(value: str) -> int | None:
+    if value == "default":
+        return None
+    try:
+        micros = int(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError("expected USD micros (integer) or 'default'") from None
+    if micros < 0:
+        raise argparse.ArgumentTypeError("the limit cannot be negative")
+    return micros
 
 
 def _bool(value: str) -> bool:
@@ -43,13 +58,23 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--org", required=True, help="organization id (uuid) or slug")
     p.add_argument("--test-fixture", type=_bool)
     p.add_argument("--external-processing-approved", type=_bool)
+    p.add_argument(
+        "--monthly-spend-limit-micros-usd",
+        type=_limit,
+        default=UNCHANGED,
+        help="monthly AI spend limit in USD micros (e.g. 25000000 = 25 USD), or 'default'",
+    )
     p.add_argument("--operator", required=True, help="who makes the change (recorded in the audit log)")
     p.add_argument("--reason", required=True, help="why (recorded in the audit log)")
     args = p.parse_args(argv)
     if not args.database_url:
         p.error("set ADP_DB_OPS_URL or pass --database-url (connect as adpilot_platform_ops)")
-    if args.test_fixture is None and args.external_processing_approved is None:
-        p.error("nothing to change: pass --test-fixture and/or --external-processing-approved")
+    if (
+        args.test_fixture is None
+        and args.external_processing_approved is None
+        and args.monthly_spend_limit_micros_usd is UNCHANGED
+    ):
+        p.error("nothing to change: pass --test-fixture, --external-processing-approved or a spend limit")
     if not args.operator.strip() or not args.reason.strip():
         p.error("--operator and --reason must not be empty")
     return args
@@ -63,9 +88,10 @@ def set_flags(
     reason: str,
     is_test_fixture: bool | None = None,
     ai_external_processing_approved: bool | None = None,
+    ai_monthly_spend_limit_micros_usd: int | None = UNCHANGED,
 ) -> dict[str, Any]:
     """Apply the change in one transaction; returns {"id", "slug", "before", "after"}."""
-    changes = {
+    changes: dict[str, Any] = {
         k: v
         for k, v in (
             ("is_test_fixture", is_test_fixture),
@@ -73,6 +99,8 @@ def set_flags(
         )
         if v is not None
     }
+    if ai_monthly_spend_limit_micros_usd is not UNCHANGED:
+        changes["ai_monthly_spend_limit_micros_usd"] = ai_monthly_spend_limit_micros_usd
     try:
         org_id: uuid.UUID | None = uuid.UUID(org)
     except ValueError:
@@ -105,6 +133,7 @@ def main(argv: list[str] | None = None) -> int:
             reason=args.reason,
             is_test_fixture=args.test_fixture,
             ai_external_processing_approved=args.external_processing_approved,
+            ai_monthly_spend_limit_micros_usd=args.monthly_spend_limit_micros_usd,
         )
     except (PermissionError, LookupError, psycopg.Error) as exc:
         print(f"error: {exc}", file=sys.stderr)

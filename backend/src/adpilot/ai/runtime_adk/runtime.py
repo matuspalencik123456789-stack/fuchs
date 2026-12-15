@@ -29,10 +29,12 @@ from google.genai import types
 from pydantic import BaseModel, ValidationError
 from sqlalchemy import text, update
 
+from adpilot.ai.model_router.budget import RunBudget
 from adpilot.ai.model_router.gate import DataClassification, DataPolicy
 from adpilot.ai.model_router.router import CallRecord, ModelCallCancelled, ModelRouter
 from adpilot.ai.models import AgentRun
 from adpilot.ai.runtime_adk.router_llm import RouterLlm
+from adpilot.core.config import get_settings
 from adpilot.core.db import get_database
 from adpilot.core.ids import new_id
 from adpilot.core.tenancy import require_context
@@ -59,6 +61,9 @@ class AgentDefinition[InT: BaseModel, OutT: BaseModel]:
     output_model: type[OutT]
     allowed_tools: frozenset[str] = frozenset()
     max_tool_calls: int = 8
+    # Per-run TokenBudget (AI_MODEL_ROUTING.md §7): caps runaway loops; counted across retries.
+    max_model_calls: int = 16
+    max_tokens: int = 200_000
 
 
 @dataclass
@@ -96,7 +101,10 @@ async def run_agent[InT: BaseModel, OutT: BaseModel](
         # RLS shows only the current organization; no row → fail-closed default policy.
         flags = (
             await session.execute(
-                text("SELECT is_test_fixture, ai_external_processing_approved FROM app.organizations WHERE id = :id"),
+                text(
+                    "SELECT is_test_fixture, ai_external_processing_approved, ai_monthly_spend_limit_micros_usd "
+                    "FROM app.organizations WHERE id = :id"
+                ),
                 {"id": ctx.organization_id},
             )
         ).one_or_none()
@@ -117,6 +125,38 @@ async def run_agent[InT: BaseModel, OutT: BaseModel](
 
     async def _collect(record: CallRecord) -> None:
         calls.append(record)
+        # One ledger row per attempt, committed immediately: billing evidence survives a crash
+        # later in the run (and is what reconciliation trusts).
+        provider, _, model = record.model_id.partition("/")
+        async with get_database().transaction() as session:
+            await session.execute(
+                text(
+                    "INSERT INTO app.llm_calls (id, organization_id, agent_run_id, workflow_run_id, task, provider,"
+                    " model, attempt, status, error_type, fallback_of, data_classification, tokens_in, tokens_out,"
+                    " tokens_cached, cost_micros_usd, latency_ms) VALUES (:id, :org, :run, :wf, :task, :provider,"
+                    " :model, :attempt, :status, :error_type, :fallback_of, :classification, :tokens_in,"
+                    " :tokens_out, :tokens_cached, :cost, :latency)"
+                ),
+                {
+                    "id": new_id(),
+                    "org": ctx.organization_id,
+                    "run": run_id,
+                    "wf": workflow_run_id,
+                    "task": record.task,
+                    "provider": provider,
+                    "model": model,
+                    "attempt": record.attempt,
+                    "status": record.status,
+                    "error_type": record.error_type,
+                    "fallback_of": record.fallback_of,
+                    "classification": record.data_classification or policy.classification.value,
+                    "tokens_in": record.tokens_in,
+                    "tokens_out": record.tokens_out,
+                    "tokens_cached": record.tokens_cached,
+                    "cost": record.cost_micros_usd,
+                    "latency": record.latency_ms,
+                },
+            )
 
     policy = (
         DataPolicy.for_tenant(
@@ -127,8 +167,15 @@ async def run_agent[InT: BaseModel, OutT: BaseModel](
         if flags is not None
         else DataPolicy()
     )
+    limit = flags.ai_monthly_spend_limit_micros_usd if flags is not None else None
     scoped_router = dataclasses.replace(
-        router, on_call=[*router.on_call, _collect], data_policy=policy, abort=abort_signal or router.abort
+        router,
+        on_call=[*router.on_call, _collect],
+        data_policy=policy,
+        abort=abort_signal or router.abort,
+        tenant=ctx.organization_id,
+        spend_limit_micros=get_settings().ai_default_monthly_spend_limit_micros_usd if limit is None else limit,
+        run_budget=RunBudget(max_model_calls=definition.max_model_calls, max_tokens=definition.max_tokens),
     )
     tool_calls = 0
 
@@ -198,6 +245,7 @@ async def run_agent[InT: BaseModel, OutT: BaseModel](
                     model_ids=sorted({c.model_id for c in calls}),
                     tokens_in=sum(c.tokens_in for c in calls),
                     tokens_out=sum(c.tokens_out for c in calls),
+                    cost_micros_usd=sum(c.cost_micros_usd for c in calls),
                     finished_at=datetime.now(UTC),
                 )
             )

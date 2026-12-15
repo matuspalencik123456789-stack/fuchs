@@ -26,6 +26,7 @@ class Organization(Base):
     # ADR-0020: platform-operator-only (DB trigger, migration 0007); read by the agent runtime.
     is_test_fixture: Mapped[bool] = mapped_column(server_default=text("false"))
     ai_external_processing_approved: Mapped[bool] = mapped_column(server_default=text("false"))
+    ai_monthly_spend_limit_micros_usd: Mapped[int | None]  # NULL = environment default (migration 0008)
     row_version: Mapped[int] = mapped_column(server_default=text("1"))
     created_at: Mapped[datetime] = mapped_column(server_default=text("now()"))
     updated_at: Mapped[datetime] = mapped_column(server_default=text("now()"))

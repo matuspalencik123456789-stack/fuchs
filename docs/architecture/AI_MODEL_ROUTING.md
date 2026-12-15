@@ -109,6 +109,16 @@ process. A `Retry-After` longer than 20 s goes straight to the fallback instead 
 
 ## 7. Usage, cost and limits
 
+Implemented in M1 step 3 (`ai/model_router/budget.py`, migration 0008): `llm_calls` ledger row per
+attempt (append-only for the runtime role), cost in integer USD micros rounded up per call, per-run
+`RunBudget` (model calls, tokens), and a per-org **monthly spend limit in USD micros**
+(`organizations.ai_monthly_spend_limit_micros_usd`, operator-only; default
+`ADP_AI_DEFAULT_MONTHLY_SPEND_LIMIT_MICROS_USD` = 0, so priced models are refused until a limit is set).
+Reservations are atomic in Redis (Lua); the nightly `platform.reconcile_ai_spend` task rewrites the
+cached spend from the ledger and drops reservations older than 15 minutes. Not built yet: AI credits as a
+billing unit and `usage_records` (M9), soft-limit notifications, per-org request-rate limits and global
+provider token buckets.
+
 * **Ledger**: each call writes `llm_calls` (tokens in/out/cached, cost in USD micros computed from registry price at call time, latency, status, fallback chain). Cost is attributed to org, client, workflow run, agent run.
 * **Credits**: plans grant monthly **AI credits** (an internal unit, e.g., 1 credit = USD 0.01 of model cost × markup factor). `usage_records(meter=ai_credits)` aggregated per period.
 * **Pre-flight budget check**: before a call, estimate max cost (`input_tokens_est + max_output_tokens`) and reserve credits in Redis (`org:{id}:credits:reserved`) with Lua atomic check against remaining balance; reconcile reservation with actual cost after the call. Hard stop at 100% (configurable soft-limit notifications at 80%/100%; enterprise overage allowed by contract).
