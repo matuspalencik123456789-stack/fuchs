@@ -1,4 +1,5 @@
 // M0 end-to-end smoke test against a running stack (Keycloak + api + worker + web).
+// Locally the web app must be a production build (`make web-prod`): the dev server's CSP is relaxed.
 //   node e2e/m0-smoke.mjs            (BASE_URL defaults to http://localhost:3000)
 // Against staging: BASE_URL=https://app.<domain> plus the two test users of that realm
 // (ALICE_USER/ALICE_PASSWORD, BOB_USER/BOB_PASSWORD, BOB_EMAIL). Defaults = local dev realm.
@@ -54,7 +55,12 @@ try {
   const pageResponse = await page.request.get(`${BASE}/select-organization`);
   const csp = pageResponse.headers()["content-security-policy"] ?? "";
   assert.match(csp, /script-src 'self' 'nonce-[A-Za-z0-9+/=]+' 'strict-dynamic'/);
-  assert.doesNotMatch(csp, /unsafe-inline|unsafe-eval/);
+  assert.doesNotMatch(
+    csp,
+    /unsafe-inline|unsafe-eval/,
+    "CSP allows unsafe-*: this looks like the dev server (`pnpm dev` / `make web`). " +
+      "Run the smoke test against a production build: `make web-prod` (or `pnpm build && pnpm start`).",
+  );
 
   await page.fill("#org-name", `Acme ${slug}`);
   await page.fill("#org-slug", slug);

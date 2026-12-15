@@ -37,8 +37,13 @@ Everything in `infra/compose/` (passwords, client secret, session key) is a loca
 ```bash
 make lint       # ruff, mypy --strict, import-linter contracts, eslint, tsc
 make test       # pytest (unit + integration against Postgres) and vitest
-make e2e        # browser smoke test against the running stack
+make e2e        # browser smoke test against the running stack (see below)
 ```
+
+`make e2e` checks the production Content Security Policy, which the dev server cannot serve (`next dev`
+needs `'unsafe-eval'` and a WebSocket for hot reload). Run it against a production build: stop `make web`,
+start `make web-prod` (builds, then serves on :3000), keep `make api` and `make worker` running, then
+`make e2e`. CI does the same.
 
 The backend integration suite creates its own database (`adpilot_test`) using `ADP_TEST_ADMIN_URL`
 (default `postgresql://postgres:postgres@localhost:5432/postgres`) and includes the blocking tenant-isolation
