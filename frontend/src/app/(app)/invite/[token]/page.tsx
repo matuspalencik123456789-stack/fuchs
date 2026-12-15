@@ -8,7 +8,7 @@ export default async function InvitePage({ params }: { params: Promise<{ token: 
       <Card className="space-y-3">
         <CardTitle>Join organization</CardTitle>
         <p className="text-sm text-zinc-600 dark:text-zinc-400">
-          You were invited to an ADPILOT organization. The invitation only works for the email address it was sent to.
+          You were invited to a Kampely organization. The invitation only works for the email address it was sent to.
         </p>
         <AcceptInvitation token={token} />
       </Card>

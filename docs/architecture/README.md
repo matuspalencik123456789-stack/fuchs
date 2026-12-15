@@ -62,6 +62,7 @@ ADPILOT is a multi-tenant, AI-assisted advertising operations SaaS for digital m
 | [0018](adr/0018-rejected-infrastructure.md) | Rejected/deferred: Kubernetes, Kafka/Redpanda, Neo4j, dedicated vector DB | Accepted |
 | [0019](adr/0019-rds-compatible-role-model.md) | Database role model without BYPASSRLS (Amazon RDS compatible) | Accepted |
 | [0020](adr/0020-ai-data-classification-gate.md) | AI data-classification gate in the model router (enforces Q-08) | Accepted — **enforcement planned for M1 step 1, not implemented yet** |
+| [0021](adr/0021-product-name-kampely.md) | Product name "Kampely"; `adpilot` stays the internal code name | Accepted |
 
 ## Conventions used in these documents
 

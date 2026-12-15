@@ -1,4 +1,4 @@
-# ADPILOT web
+# Kampely web
 
 Next.js 16 (App Router) UI and Backend-for-Frontend. See `docs/architecture/FRONTEND_ARCHITECTURE.md` and ADR-0014.
 

@@ -63,7 +63,7 @@ No AWS secret, key or token is ever stored in GitHub (OIDC only).
 * **bootstrap** (human, local state, once): state bucket `adpilot-tfstate-<account>` (versioned, SSE-KMS, **no Bucket Key** — required by the KMS encryption-context condition, public access blocked, TLS-only), state KMS key + alias, OIDC provider, plan role, apply role (two policies), state policies, permissions boundary `adpilot-staging-boundary`. Route 53 statements exist only when
   `staging_route53_zone_id` is set — then scoped to exactly that zone; without it the CI roles have
   no Route 53 access (tested in `modules/ci_iam_policies/tests` and `bootstrap/tests`).
-* **envs/staging** (first apply by a human, later by `deploy-staging`; low-cost disposable profile by default — §8): VPC/subnets/endpoints/flow logs (NAT only with `task_networking = "nat"`), ALB + ACM + Route 53 records (WAF only with `enable_waf = true`), ECS cluster/services/task definitions/roles (under `/adpilot/staging/` with the boundary), RDS PostgreSQL 17 (encrypted, private, deletion protection, backups 7 d, managed master secret), Valkey, S3 buckets, ECR repositories, KMS `data` + `credentials` keys, Secrets Manager secrets (write-only values), CloudWatch log groups + alarms, SNS, budget, the GitHub deploy role. State locking: S3 lock file (`use_lockfile`), no DynamoDB.
+* **envs/staging** (first apply by a human, later by `deploy-staging`; low-cost disposable profile by default — §8): VPC/subnets/endpoints/flow logs (NAT only with `task_networking = "nat"`), ALB + ACM + Route 53 records (WAF only with `enable_waf = true`), ECS cluster/services/task definitions/roles (under `/adpilot/staging/` with the boundary), RDS PostgreSQL 17 (encrypted, private, deletion protection, backups 1 d (Free account plan limit, see `db_backup_retention_days`), managed master secret), Valkey, S3 buckets, ECR repositories, KMS `data` + `credentials` keys, Secrets Manager secrets (write-only values), CloudWatch log groups + alarms, SNS, budget, the GitHub deploy role. State locking: S3 lock file (`use_lockfile`), no DynamoDB.
 
 ### D. Information only the owner can supply
 AWS account id · alarm e-mail · who approves staging deployments (default: the owner) · approval of
@@ -99,22 +99,26 @@ the first `terraform apply` (bootstrap and staging) · later: the staging domain
 * CloudWatch EMF extraction from the worker log group; queue alarms.
 
 ## 6. Definition of done for M0 (tracker)
+Status as of **2026-12-15** (staging window 1). Every "verified" line is backed by a row in §7.
+
 | # | Criterion | Status |
 |---|---|---|
-| 1 | Protected trusted branch | prepared (script), not applied |
-| 2 | `staging` environment restricted | prepared (script), not applied |
-| 3 | OIDC trust verified against the real repository/environment | **not verified** (needs step 4) |
-| 4 | AWS bootstrap prerequisites | **bootstrap applied 2026-12-01** (§7); still missing: staging domain + hosted zone (§3 E), GitHub role variables (§3 A) |
-| 5 | Real AWS `terraform plan` | bootstrap: planned + applied (owner login). Staging plan via the CI plan role: not run — blocked until DNS (§3 E) |
-| 6 | Human review/approval of Terraform changes | process ready (guard in `deploy-staging`) |
-| 7 | Staging deployed | no |
-| 8 | Containers start, health checks pass | no |
-| 9 | Migrations on RDS | no |
-| 10 | Multi-tenant isolation in staging | no |
-| 11 | KMS encryption with the **AWS-backed** provider | **implemented** (`AwsKmsKeyProvider`, offline tests with a KMS emulator; staging configured with `ADP_KMS_PROVIDER=aws`) — **not verified on AWS** until staging runs |
-| 12 | Worker processing and recovery on AWS | no |
-| 13 | CloudWatch logs, metrics, alarms | no |
-| 14 | No unresolved critical issue | open items: Keycloak Guava HIGH (Q-22), 53 unfixed backend base-image HIGH, MinIO local image |
+| 1 | Protected trusted branch | **verified** — ruleset `trusted-branch-main` active on `refs/heads/main`: no deletion, no force-push, PR required, 9 required checks |
+| 2 | `staging` environment restricted | **verified** — every `deploy-staging` run waited for the owner's review before the job started (run 49589342406, both attempts). The branch policy itself was not readable through this session's GitHub proxy |
+| 3 | OIDC trust verified against the real repository/environment | **verified** — `deploy-staging` assumed `adpilot-staging-gha-deploy` via the `environment:staging` subject. The plan role has not yet run in CI (`plan-staging` was skipped) |
+| 4 | AWS bootstrap prerequisites | **done** — bootstrap applied 2026-12-01; Route 53 zone `kampely.my` added 2026-12-15; GitHub variables set |
+| 5 | Real AWS `terraform plan` | **done** — bootstrap and staging planned and applied with the owner's login; staging plan after apply = No changes |
+| 6 | Human review/approval of Terraform changes | **verified** — the guard in `deploy-staging` passed only with `apply_infra_changes`, after review |
+| 7 | Staging deployed | **verified** — 194 resources; image `8735d6c` on api/worker/web/keycloak |
+| 8 | Containers start, health checks pass | **verified** after the HOSTNAME fix (§7) — 4/4 services steady, ALB targets healthy |
+| 9 | Migrations on RDS | **verified** — one-off `db-bootstrap` and `migrate` tasks exited 0 |
+| 10 | Multi-tenant isolation in staging | **verified** — `e2e/m0-smoke.mjs` on `https://app.kampely.my`: a member without client access sees 0 clients, a foreign org returns 404, CSRF-less mutation returns 403. Logout cookie clearing failed on staging → fixed in PR #16 (server-side session was destroyed: replayed id → 401); re-run after the next deploy |
+| 11 | KMS encryption with the **AWS-backed** provider | **verified** — probe tasks with the real task roles: api `GenerateDataKey` ok and `Decrypt` denied; worker `Decrypt` ok, `GenerateDataKey` denied, wrong encryption context denied, wrong AAD rejected; CloudTrail confirms the calls with `adpilot:purpose=credential-dek` |
+| 12 | Worker processing and recovery on AWS | **verified** (queue durability) — workflow started with the worker scaled to 0 stayed unprocessed for 30 s, then was completed by the replacement worker. **Not covered:** a worker killed *during* a job (stalled-job retry) — covered only by local tests |
+| 13 | CloudWatch logs, metrics, alarms | **verified** — 7 KMS-encrypted log groups with events; 11 EMF metrics in `ADPILOT/Queue`; 18 alarms wired to SNS (e-mail subscription confirmed). `rds-memory` is in ALARM: see open items |
+| 14 | No unresolved critical issue | **no critical issue open.** Open non-critical items: RDS `db.t4g.micro` memory pressure (FreeableMemory 64–84 MiB, swap up to 216 MiB); CloudWatch Logs `GenerateDataKey` AccessDenied noise from exec/flow-log roles (logs are written); logout cookie fix awaiting deploy; Keycloak Guava HIGH (Q-22); unfixed base-image HIGHs |
+
+**M0 verdict:** all 14 criteria have evidence. Item 10 has one deferred re-run (logout cookie), and item 12 covers queue durability only (see its row).
 
 ## 7. Evidence from AWS (read-only)
 | Date | Check | Result |
@@ -141,6 +145,35 @@ The plan and Access Analyzer checks ran with the owner's interactive login; the 
 same login after explicit approval. Do **not** set `AWS_TERRAFORM_PLAN_ROLE_ARN` before the staging
 domain exists: the `plan-staging` job would then fail on every push to `main`. The plan role itself is
 still unproven until it runs a real plan in CI (runbook step 8).
+
+### Staging window 1 — 2026-12-15 (owner login for Terraform; read-only checks via the AWS API)
+| Time (UTC) | Check | Result |
+|---|---|---|
+| ~12:50 | Domain | `kampely.my` registered at Porkbun (Route 53 Domains is not available on the Free account plan); hosted zone `Z07027782I4HB1CSDK5ZO`; NS delegated, resolved via public DoH |
+| ~13:10 | Bootstrap re-apply with the zone ID (owner-approved) | IAM only; plan/apply roles gain Route 53 rights on that zone only (policy v2, Sid `Route53StagingZone`); verify plan: No changes |
+| ~13:20–14:05 | Staging first apply | 179/194, then stopped: `FreeTierRestrictionError` on RDS backup retention 7 → PR #14 (1 day + scoped Trivy ignore). Second apply hit `ExpiredToken` during the RDS wait → state recovered (force-unlock, `state push` of `errored.tfstate`, untaint after the instance was `available`), remaining 14 added. Verify plan: **No changes** |
+| ~14:10 | Resources in AWS | RDS `db.t4g.micro` available, private, encrypted, deletion protection; Valkey TLS + at-rest encryption; ALB active; ACM cert ISSUED for `app.` + `auth.kampely.my`; 4 ECS services on FARGATE_SPOT; budget 40 USD (credits excluded); SNS e-mail subscription confirmed |
+| 16:20–16:50 | `deploy-staging` run 49589342406 (attempt 2, owner-approved) | OIDC → deploy role ok; images built/pushed (`8735d6c`); guard passed; `db-bootstrap` exit 0, `migrate` exit 0; phase 2 rolled out. **Failed at "Wait for stable services":** web task failed its container health check in a loop |
+| 16:52 | Root cause | ECS awsvpc sets `HOSTNAME` to `ip-10-40-…`, overriding the image's `HOSTNAME=0.0.0.0`; Next.js listened only on the ENI address, so the ALB check passed and the `127.0.0.1` container check failed. Fix: explicit `HOSTNAME=0.0.0.0` in the task definition (PR #15), applied locally with the same image tag |
+| 17:01 | Services | api/worker/keycloak/web steady; ALB targets `web` + `kc` healthy; `/healthz` 200; realm discovery 200 |
+| 16:56–17:01 | Keycloak admin access for test users | `admin_allowed_cidrs` failed: ALB allows ≤5 condition values per rule (1 host + 4 paths + CIDR) → paths collapsed to `/admin*`, `/realms/master*`, max 2 CIDRs (PR #15). Admin paths opened for the session egress range `160.79.106.0/24` from 16:59:59 to 17:01:07; two realm users with verified e-mail created via the admin REST API (passwords kept outside the repo); rule removed; `/admin*` and `/realms/master*` back to 403. During the in-place path change at ~16:58 the block rule did not apply for under a minute while ALB propagated it |
+| 17:02 | `e2e/m0-smoke.mjs` against `https://app.kampely.my` | OIDC login (PKCE) via BFF; `__Host-adp_sid` HttpOnly/Secure/Lax, no JWT in cookies; nonce CSP; org + client created (money as micros); demo workflow worker → ADK (fake router) → human ack → succeeded; CSRF-less mutation 403; invite; member sees 0 clients; foreign org 404; placeholders render. **Logout: cookie not cleared** (fix PR #16); replaying the old session id → **401**, so the server-side session was destroyed |
+| 17:05–17:06 | KMS probe tasks (api / worker task definitions, real task roles) | api: seal ok, `Decrypt` → AccessDenied. worker: open ok (plaintext matches), wrong AAD → `DecryptionError`, `GenerateDataKey` → AccessDenied, wrong encryption context → AccessDenied. CloudTrail on the credentials key: `GenerateDataKey` by `adpilot-staging-api-task`, `Decrypt` by `adpilot-staging-worker-task`, both with `adpilot:purpose=credential-dek` |
+| 17:09–17:10 | Worker recovery | worker scaled to 0 and its task fully stopped; workflow started; 30 s later still unprocessed; worker scaled to 1; the new task processed it (~40 s); ack → succeeded; desired count back to 1 (no drift) |
+| 17:12 | Observability | 7 log groups (KMS, 7 d / flow logs 30 d) with events; EMF namespace `ADPILOT/Queue` (11 metrics incl. `ActiveWorkers`, `StalledJobs`, `OldestQueuedJobAgeSeconds`); 18 alarms → SNS. `rds-memory` in ALARM since 14:08 (threshold 128 MiB, observed 64–84 MiB free, swap 138→216 MiB) — e-mails delivered |
+| 17:12 | CloudTrail noise | 34 `GenerateDataKey` AccessDenied in 1 h on the **logs** KMS key from `*-exec` and `vpc-flow-logs` roles via `logs.amazonaws.com`; log events are written regardless. Not widened (see open items) |
+
+| 17:16–17:21 | Destroy (same steps as `destroy-staging`, owner login) | deletion protection lifted on RDS + ALB (targeted), `terraform destroy`: **194 destroyed**, state empty |
+| 17:25 | Account after destroy (AWS API) | no ECS cluster, RDS instance/snapshot, cache, ALB, NAT, EIP, VPC endpoint, ENI, EC2, ECR repo, secret, alarm or SNS topic. Kept: state bucket + state KMS key, hosted zone `kampely.my`, the default VPC. Two staging KMS keys pending deletion until 2026-12-22 (no charge). **One leftover**: `/aws/rds/instance/adpilot-staging/postgresql`, created by RDS outside Terraform, with no retention and no KMS. It was empty and deleted by hand; fixed in PR #17 (needs a bootstrap re-apply) |
+| 17:27 | Budget while staging is down | the Terraform budget went with staging → account budget `adpilot-account-monthly` (40 USD, credits excluded, 50/80 % actual + 100 % forecast → alarm e-mail) created; month-to-date spend gross of credits 0.45 USD |
+
+**Open items from window 1** (none critical):
+* **RDS memory**: `db.t4g.micro` is tight for PostgreSQL + Keycloak + app (swap growing). Acceptable for a few-hour window. For longer M1 windows use `db_instance_class = "db.t4g.small"` (≈ +0.5 USD/day). The alarm threshold was deliberately not lowered.
+* **Logs KMS AccessDenied**: find out whether CloudWatch Logs needs the caller to have `kms:GenerateDataKey` (with `kms:ViaService = logs.eu-central-1.amazonaws.com`) or whether this is a harmless fallback. Decide with evidence, not to quiet CloudTrail.
+* **Logout cookie**: re-run the smoke test after PR #16 is deployed.
+* **Stalled-job recovery on AWS** (worker killed mid-job): not exercised; needs a long-running test job.
+* `plan-staging` CI job (plan role) has not run yet.
+* PR #17 (managed RDS log group) needs owner review and a bootstrap re-apply before the next staging apply.
 
 ## 8. Budget model — ~100 USD of AWS credit in total
 The owner's spend limit is the account's ~100 USD credit, not a monthly figure. All numbers are

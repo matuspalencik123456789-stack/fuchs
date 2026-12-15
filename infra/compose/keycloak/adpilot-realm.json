@@ -1,7 +1,7 @@
 {
   "realm": "adpilot",
   "enabled": true,
-  "displayName": "ADPILOT (local development)",
+  "displayName": "Kampely (local development)",
   "sslRequired": "none",
   "registrationAllowed": false,
   "loginWithEmailAllowed": true,
@@ -14,7 +14,7 @@
   "clients": [
     {
       "clientId": "adpilot-web",
-      "name": "ADPILOT web (BFF)",
+      "name": "Kampely web (BFF)",
       "enabled": true,
       "protocol": "openid-connect",
       "publicClient": false,
