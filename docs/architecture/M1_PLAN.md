@@ -130,7 +130,7 @@ Staging is torn down between windows (disposable model, §8 there). The bootstra
 | Item | Why the owner | Cheapest path |
 |---|---|---|
 | Step 0: OpenAI API account + key with a hard monthly cap | Prepaid credit / card on the owner's account | Smallest prepaid top-up; project-scoped key; cap in the console |
-| Step 0: Google Gemini API key | Owner's Google account; the paid tier needs billing | Start on the free tier for development smoke tests. **Synthetic data only:** free-tier traffic may be used by Google to improve products, which is acceptable only because Q-08 forbids real data anyway |
+| Step 0: Google Gemini API key | Owner's Google account; the paid tier needs billing | Start on the free tier for development smoke tests. Outside the EEA/CH/UK, Google uses unpaid-tier prompts and responses to improve its products, and human reviewers may read them. **From the EEA (the owner is in Slovakia), the paid-service data terms apply to the free tier as well** (Gemini API Additional Terms, effective 2026-03-23, https://aistudio.google.com/docs/terms, read 2026-12-15). Synthetic data only either way (Q-08). Re-check the terms before step 4 |
 | GitHub environment `ai-evals` with the two keys as secrets | Repository settings (this session's proxy cannot write them) | Same pattern as `staging`: required reviewer, `main` only |
 | Next staging window | `deploy-staging` approval | Closes M0 formally (green run + smoke re-run with PR #16) and can host the first M1 integration check |
 
