@@ -13,6 +13,12 @@ repositories, IAM paths `/adpilot/`, the already-deployed bootstrap: state bucke
 * Public name: **Kampely**. Domain candidates checked 2026-12-15 via public RDAP: `kampely.com`,
   `.click`, `.link`, `.cz` were unregistered (`.sk`/`.eu` could not be checked that way).
   Trademark search (EUIPO, ÚPV SR/ČR) is the owner's responsibility before launch.
+* **Domain chosen (2026-12-15): `kampely.my`**, registered by the owner at Porkbun (Route 53
+  Domains is not available on the AWS Free account plan; `.my` was the cheapest option under the
+  owner's 5 USD limit; renewal ≈ 26 USD/year, so auto-renew is an owner decision). DNS is delegated
+  to the Route 53 hosted zone `Z07027782I4HB1CSDK5ZO`. Staging uses `app.kampely.my` and
+  `auth.kampely.my`. Changing the domain later means a new zone plus updating `domain_name`,
+  `route53_zone_id` and the GitHub variables. No code change is needed.
 * Everything a person or a third party sees says Kampely: page title, UI text, Keycloak login
   (realm display name, client name), OpenAPI title, the outbound fetcher User-Agent
   (`Kampely-Fetcher/1.0`, seen by client websites), problem-type URIs.
