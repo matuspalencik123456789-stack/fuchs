@@ -8,8 +8,9 @@ resource "aws_db_parameter_group" "this" {
   name   = "${local.name}-pg17"
   family = "postgres17"
   parameter {
-    name  = "rds.force_ssl"
-    value = "1"
+    name         = "rds.force_ssl"
+    value        = "1"
+    apply_method = "pending-reboot" # static parameter: AWS stores it this way (else a perpetual diff)
   }
   parameter {
     name  = "log_min_duration_statement"
@@ -21,6 +22,10 @@ resource "aws_db_parameter_group" "this" {
   }
 }
 
+# Trivy AVD-AWS-0077 ("very low backup retention") is accepted for THIS resource only: the AWS
+# Free account plan caps retention (see var.db_backup_retention_days); staging is disposable and
+# holds no real data (Q-08). Owner decision 2026-12-15, ADR-0013. Remove with the paid plan.
+#trivy:ignore:AVD-AWS-0077
 resource "aws_db_instance" "this" {
   identifier            = local.name
   engine                = "postgres"
