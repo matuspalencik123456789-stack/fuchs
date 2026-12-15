@@ -1,0 +1,14 @@
+# Copy to terraform.tfvars (git-ignored). Applied by a human administrator only.
+state_bucket_name       = "adpilot-tfstate-123456789012"
+# Optional until a staging domain exists. Without it the CI roles get no Route 53 access; set it
+# later (bare hosted zone id) and re-apply bootstrap. Staging itself cannot be planned/deployed
+# without a real, publicly delegated zone.
+# staging_route53_zone_id = "Z0123456789ABCDEFGHIJ"
+
+# The ONE protected branch whose pushes may run `terraform plan` with AWS credentials.
+# Create it, make it the default branch and protect it BEFORE applying (see ../README.md).
+trusted_branch = "main"
+
+# Repository identity (defaults match this repository; verify with
+#   gh api repos/OWNER/REPO --jq '{id: .id, owner_id: .owner.id}').
+# github_subject_format = "immutable"

@@ -53,38 +53,65 @@ Why first: every invariant (tenant isolation, audit, idempotent jobs, encrypted 
 
 Explicitly **not** in M0: real ad platform calls, real LLM calls in CI, billing.
 
-## 2a. M0 status (updated 2026-11-30, after Q-14/Q-01 decisions)
+## 2a. M0 status (updated 2026-12-15, staging window 1)
 
-**Verdict: M0 functionality is complete and verified locally and in CI; M0 is NOT fully closed** because
-the staging environment has not been applied (no AWS account access yet — Q-21).
+**Status: M0 VERIFIED ON AWS STAGING. One closing step is left: a fully green `deploy-staging` run.**
+Details and evidence: [infra/terraform/STAGING_READINESS.md](../../infra/terraform/STAGING_READINESS.md) §6–§7.
 
-### Done and verified
-| # | Deliverable | Evidence |
-|---|---|---|
-| 1 | Monorepo + CI gates | `ci.yml`: ruff, mypy --strict, import-linter, OpenAPI drift, ESLint, tsc, vitest, build, browser E2E, secret scan, dependency audits, image builds + Trivy |
-| 2 | Compose stack, `make dev` | `infra/compose/` |
-| 3 | Baseline schema: RLS (forced) on every tenant table, composite FKs, audit hash chain, workflow tables, Procrastinate | migrations 0001–0004; schema lint tests |
-| 4 | Tenant context (HTTP, DB hook, jobs), fail-closed | isolation suite incl. OpenAPI-driven sweep over every org-scoped endpoint |
-| 5 | `access.authorize`, system roles | seed-vs-code test |
-| 6 | BFF login/logout, Redis sessions, CSRF/Origin, org shell | browser E2E against Keycloak 26.8.2 |
-| 7 | Workflow engine: start/step/wait/signal/cancel/retry, **pause/resume** | 89 backend tests incl. SIGKILL crash recovery |
-| 8 | Envelope encryption (local provider), SSRF-safe fetch | unit tests |
-| 9 | **Nonce-based CSP** | E2E asserts zero violations; negative test confirmed blocking |
-| 10 | **Docker image builds in CI** (backend, web, Keycloak) with non-root smoke tests and Trivy gates | `ci.yml` images matrix |
-| 11 | **Queue load test** | `spikes/loadtest-queue-2026-11-30.md` (shared 4-vCPU host — re-run on staging) |
-| 12 | **RDS-compatible role model** (no BYPASSRLS) | ADR-0019; bootstrap runs as a non-superuser admin in every test run |
-| 13 | Fixes found during M0 hardening: first-login race (HTTP 500), timestamptz binding, prerendered 404 under CSP, untracked `public/` in images | regression tests / CI |
+On 2026-12-15 staging (`kampely.my`, account 246152664939, eu-central-1) was applied and deployed
+through `deploy-staging` (run 49589342406). All 14 definition-of-done items now have AWS evidence:
+* migrations on RDS;
+* healthy services;
+* tenant isolation (smoke test on `https://app.kampely.my`);
+* the AWS KMS provider with the real task roles (CloudTrail-confirmed);
+* worker queue durability across a worker outage;
+* CloudWatch logs, EMF metrics and alarms → SNS.
+
+The pipeline run itself stopped at "Wait for stable services" because of a web bind-address bug
+(fixed in PR #15 and applied with the same image tag via Terraform). The next `deploy-staging` run
+must go fully green and must re-run the smoke test with the logout-cookie fix (PR #16) before M0 is
+formally closed. Code-level evidence from 2026-11-30 (CI runs 46466327538 / 46465644985) still applies.
+
+"Verified" in the table below means: executed locally and/or in GitHub Actions. AWS verification
+is tracked separately in STAGING_READINESS.md §6–§7.
+
+### Done
+| # | Deliverable | Evidence | Verified |
+|---|---|---|---|
+| 1 | Monorepo + CI gates | `ci.yml`: ruff, mypy --strict, import-linter, OpenAPI drift, ESLint, tsc, vitest, build, browser E2E, secret scan, dependency audits, image builds + Trivy, **actionlint + pin check** | local + CI (actionlint: CI) |
+| 2 | Compose stack, `make dev` | `infra/compose/` | local |
+| 3 | Baseline schema: forced RLS, composite FKs, audit hash chain, workflow tables, Procrastinate | migrations 0001–0006 (0006 = forward fix for databases created by the original, pre-ADR-0019 0001; upgrade-path equivalence test); schema lint | local + CI |
+| 4 | Tenant context (HTTP, DB hook, jobs), fail-closed | isolation suite incl. OpenAPI-driven sweep | local + CI |
+| 5 | `access.authorize`, system roles | seed-vs-code test | local + CI |
+| 6 | BFF login/logout, Redis sessions, CSRF/Origin, org shell | browser E2E against Keycloak 26.8.2 | local + CI |
+| 7 | Workflow engine incl. pause/resume, crash recovery | integration tests incl. SIGKILL | local + CI |
+| 8 | Envelope encryption (local provider), SSRF-safe fetch; **KMS fail-closed**: `local` only in local/ci, staging/production default `unavailable` | unit tests | local + CI |
+| 9 | Nonce-based CSP | E2E asserts zero violations | local + CI |
+| 10 | Docker image builds in CI, non-root, Trivy gates: CRITICAL blocking **incl. unfixed**; fixable HIGH blocking for own images; all HIGH reported | `ci.yml` images matrix | local + CI |
+| 11 | Queue load test | `spikes/loadtest-queue-2026-11-30.md` (shared 4-vCPU host) + staging runbook | local |
+| 12 | RDS-compatible role model (no BYPASSRLS) | ADR-0019; bootstrap as non-superuser admin every test run | local + CI (not on RDS) |
+| 13 | **Worker observability baseline**: `platform.emit_queue_metrics` (EMF: depth, oldest age, running, stalled, failed, retried, active workers, heartbeat age, start-latency p95, workflow failures; serialised by queueing lock + run lock, no retry), CloudWatch alarms (`Maximum`, duplicate-safe); no `PutMetricData` needed (EMF via logs). OTel is wired in the worker but **off in staging** (no collector yet) | unit + integration tests; Terraform validate | local + CI (CloudWatch: not on AWS) |
+| 14 | **`/readyz`**: DB reachable, schema present, DB revision vs Alembic head (DB ahead stays ready) | 4 integration cases + DB-ahead case | local + CI |
+| 15 | **AWS CI trust hardening**: exact immutable OIDC subjects, no PR/fork access, plan/apply state split, scoped plan read policy (no ReadOnlyAccess), apply role guard rails, staging permissions boundary, PassRole per role/service, split apply policy (IAM size limit), state bucket without Bucket Key (KMS encryption-context condition) | `terraform test` 13 runs; IAM scenario check 45 cases (local evaluator); S3 operation inventory of `init`/`plan` recorded with Terraform 1.13.5 against an S3 emulator; workflow trust check; Trivy IaC | local + CI — **plan role NOT verified operational on AWS** (Access Analyzer, policy simulator, real `plan`, real tokens: not run) |
+| 16 | **Supply chain**: actions pinned to commit SHAs, all images pinned to digests, Dependabot, pinned pip-audit | `scripts/check-workflow-pins.sh` | local + CI |
 
 ### Outstanding (not complete)
 | Item | Status | Blocked by |
 |---|---|---|
-| **Staging on AWS** | Terraform written, `validate` + Trivy IaC scan clean, **never planned or applied**; `deploy-staging.yml` never run | Q-21: AWS account, Route 53 zone, GitHub `staging` environment |
-| Load test on staging (Fargate + RDS) | not run | staging |
-| AWS KMS key provider in code (credentials encryption) | not implemented (local provider only; production refuses it) | planned with M4 integrations |
-| OTel traces on AWS (ADOT → X-Ray) | not implemented; logs/metrics/alarms are in Terraform | follow-up |
+| **Staging on AWS** | **deployed and verified 2026-12-15** (STAGING_READINESS §7). Left: one fully green `deploy-staging` run with PR #15/#16 and a smoke re-run | owner approval of the `staging` environment |
+| OIDC subject verification with a real token | `deploy-staging` assumed the deploy role via the `environment:staging` subject (verified). The `plan-staging` job (plan role) has not run yet | next push to `main` with `AWS_TERRAFORM_PLAN_ROLE_ARN` set |
+| IAM Access Analyzer validation | `scripts/validate-iam-policies.sh` written; rendering verified offline | AWS credentials |
+| Load test on staging-class RDS | runbook written, not run | staging |
+| AWS KMS key provider | **verified on AWS 2026-12-15** (DoD 11): api encrypt-only, worker decrypt-only, encryption context enforced; CloudTrail-confirmed | — |
+| OTel traces on AWS (ADOT → X-Ray) | not implemented | follow-up |
+| `/readyz` checks Redis | not implemented. (The `api` ECS container **liveness** check on `/healthz` exists — `envs/staging/ecs.tf`; readiness is deliberately not used for ECS health so a pending migration never kills running tasks.) | follow-up |
 | Email delivery of invitations | not implemented (link shown once) | M1/M2 |
-| `actionlint` for workflows | not run (tool download not permitted in the build sandbox) | add to CI |
-| Keycloak upstream HIGH finding (Guava in 26.8.2) | reported, not gated | upstream patch (Q-22) |
+| Unfixed HIGH findings in the backend base image (`python:3.13-slim`, Debian) | 53 HIGH, **0 fixable** on 2026-11-30 (util-linux family, sqlite, `openssl`/`libssl3` = `fix_deferred`); reported in every CI run (Trivy "all HIGH" step), not gating — the fixable-HIGH and all-CRITICAL gates pass | Debian fixes; evaluate a smaller/distroless base before production |
+| Local stack: MinIO image `minio/minio:RELEASE.2025-09-07T16-13-09Z` (`infra/compose`) | could not be pulled during review (Docker Hub "repository does not exist", quay 401; observed through a proxy — confirm on a normal network). `make dev` may fail on a clean machine; CI is unaffected (it does not use MinIO) | replace with a maintained, digest-pinned S3-compatible image |
+| AWS verification gaps | Verified: real plan/apply, OIDC deploy token, RDS migrations, EMF extraction, alarms. Still open: plan role in CI, stalled-job recovery on AWS (worker killed mid-job), load test on RDS, RDS `db.t4g.micro` memory pressure, CloudWatch Logs KMS `AccessDenied` noise | follow-up windows |
+| Keycloak HIGH (Guava 33.6.0 → 33.7.2, CVE-2026-102554) | documented; no patched upstream image exists (not even nightly); options A–D in the findings report | Q-22 decision |
+| ADR-0020 data-classification gate | accepted; **enforcement planned for M1 step 1** | M1 (not started) |
+| Q-08 AI data terms | **open**; no customer data to external models | CTO + Legal |
 
 ## 3. Release strategy
 

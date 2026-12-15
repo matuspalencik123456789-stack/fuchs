@@ -1,0 +1,15 @@
+# Keeps SHA-pinned actions and digest-pinned base images current (security patches arrive as
+# reviewed pull requests instead of silently through moving tags).
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]
+  - package-ecosystem: docker
+    directories: ["/infra/docker"]
+    schedule:
+      interval: weekly

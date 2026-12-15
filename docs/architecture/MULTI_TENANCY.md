@@ -93,7 +93,7 @@ class TenantContext:
 | Agent run | `AgentContext` = `TenantContext` + `client_id` + allowed tool set. Tools are closures bound to the context; agents cannot pass an org id or client id parameter to tools (ids not in their scope are rejected at the facade). |
 | Provider webhooks / OAuth callback | Org derived from the server-side `oauth_states` row (state lookup), never from query params. |
 | Billing webhook | Org derived from `provider_customer_id` → `subscriptions` lookup with platform role, then context bound. |
-| Scheduler | Iterates orgs with `adpilot_platform_ops` to **enqueue** per-org jobs only; it never processes tenant data itself. |
+| Periodic tasks (run inside every worker; no separate scheduler process — spike Q-04) | Iterate orgs with `adpilot_platform_ops` to **enqueue** per-org jobs only; they never process tenant data themselves. Platform metrics use aggregate-only SECURITY DEFINER functions (`app.workflow_health_stats`). |
 
 ## 5. Cross-tenant attack paths and controls
 

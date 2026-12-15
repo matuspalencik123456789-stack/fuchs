@@ -25,14 +25,14 @@ Each item states the default the architecture currently assumes, so work can pro
 | Q-19 | AI-generated content disclosure obligations (EU AI Act transparency, platform labels) | Store provenance metadata; set platform AI-labels where APIs support it; compliance agent rule | Medium (legal) | Legal | M2 |
 | Q-20 | Google refresh token now requires passkey authentication by authorising user — onboarding impact | Document in connect flow; support article | Low | Product | M4 |
 
-| Q-21 | AWS account(s), Route 53 zone and GitHub environment for staging | Needed to apply `infra/terraform` (nothing applied yet) | Blocks staging | Founder/Ops | Before M1 integration testing |
-| Q-22 | Production Keycloak/IdP topology and Keycloak upstream CVE handling (26.8.2 has 1 HIGH in bundled Guava) | Track upstream patch releases; CI gates Keycloak on CRITICAL | Low–Medium | CTO | Before launch |
+| Q-21 | AWS account(s), Route 53 zone, protected trusted branch and GitHub environment `staging` | Needed to apply `infra/terraform` (nothing applied yet). Checklist: infra/terraform/README.md "Before bootstrap" | Blocks staging | Founder/Ops | Before M1 integration testing |
+| Q-22 | Production Keycloak/IdP topology and Keycloak upstream CVE handling. Upstream `quay.io/keycloak/keycloak:26.8.2` (digest `sha256:7e66a96e…`) has 1 **fixable** HIGH: `com.google.guava:guava` 33.6.0-jre → fixed 33.7.2, CVE-2026-102554 (DoS via unthrottled memory allocation), `opt/keycloak/lib/lib/main/com.google.guava.guava-33.6.0-jre.jar`; plus 4 HIGH **without a fix** in UBI packages (OpenJDK CA distrust, 3× sqlite-libs) — [spikes/keycloak-image-findings-2026-11-30.md](spikes/keycloak-image-findings-2026-11-30.md) | No patched upstream image exists yet (latest release 26.8.2 and nightly both ship 33.6.0). Options: wait (A), rebuild with Guava 33.7.2 after compatibility tests (B), vendor build (C), exposure reduction (D). CI blocks every CRITICAL (incl. unfixed) and reports all HIGH | Low–Medium | CTO | Before launch |
 
 ## Challenged requirements (recorded transparently)
 
 1. **"Google ADK and Gwenflow working together"** — rejected; confirmed by product owner (ADR-0006, Q-02 closed).
 2. **"Orchestrator Agent" as autonomous coordinator** — replaced by deterministic workflow engine + intent-router agent; see AI_AGENT_ARCHITECTURE.md §1.
 3. **`conversion_events` table** — not stored in MVP (data protection); metrics only.
-4. **Keycloak** — kept for local/CI; production self-hosting deferred (ops burden) pending Q-01.
+4. **Keycloak** — kept for local, CI, staging and M1 (Q-01 decision 2026-11-30, no auth architecture change in M1); production hosting (self-hosted HA vs managed OIDC) still open under Q-01/Q-22.
 5. **MinIO** — local/CI only; managed S3 in production.
 6. **TikTok parity at launch** — not feasible to commit before access and limits are verified.

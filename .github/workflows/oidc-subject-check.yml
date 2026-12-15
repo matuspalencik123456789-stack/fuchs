@@ -1,0 +1,103 @@
+name: oidc-subject-check
+
+# Manual check that the OIDC subject GitHub actually issues matches the exact subjects in the
+# IAM trust policies (immutable `repo:OWNER@OWNER_ID/REPO@REPO_ID:...` format). Run once before
+# the bootstrap apply and after any repository rename/transfer or GitHub OIDC customization.
+#
+# With AWS_ACCOUNT_ID / AWS_TERRAFORM_APPLY_ROLE_ARN set it also proves the AWS side end to end
+# (read-only): the branch token assumes the plan role, the environment token assumes the apply
+# role, and the environment token is REFUSED by the plan role. Only sts:GetCallerIdentity runs.
+#
+# Security: the token is masked immediately, never written to disk or printed; only the
+# allow-listed claims sub, aud, ref, ref_protected, workflow_ref, environment, event_name and
+# repository(_owner)_id are shown. No AWS access is involved.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  branch-subject:
+    if: vars.TRUSTED_BRANCH != '' && github.ref == format('refs/heads/{0}', vars.TRUSTED_BRANCH)
+    runs-on: ubuntu-24.04
+    permissions:
+      id-token: write
+    steps:
+      - name: Show allow-listed claims of the branch token (plan role)
+        run: |
+          token=$(curl -fsS -H "Authorization: bearer ${ACTIONS_ID_TOKEN_REQUEST_TOKEN}" \
+            "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=sts.amazonaws.com" | jq -r .value)
+          echo "::add-mask::${token}"
+          OIDC_TOKEN="${token}" python3 - <<'PY'
+          import base64, json, os
+          payload = os.environ["OIDC_TOKEN"].split(".")[1]
+          claims = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
+          allowed = ["sub", "aud", "ref", "ref_protected", "workflow_ref", "environment", "event_name",
+                     "repository_id", "repository_owner_id"]
+          print(json.dumps({k: claims.get(k) for k in allowed}, indent=2))
+          PY
+      # End-to-end proof (read-only): GitHub OIDC -> AWS STS -> the plan role. Only
+      # sts:GetCallerIdentity is called; it needs no IAM permission and changes nothing.
+      - name: Assume the plan role via OIDC
+        if: vars.AWS_ACCOUNT_ID != ''
+        uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4.3.1
+        with:
+          role-to-assume: arn:aws:iam::${{ vars.AWS_ACCOUNT_ID }}:role/adpilot/adpilot-gha-terraform-plan
+          aws-region: eu-central-1
+          role-session-name: oidc-subject-check
+      - name: Caller identity (plan role)
+        if: vars.AWS_ACCOUNT_ID != ''
+        run: aws sts get-caller-identity --query Arn --output text
+
+  environment-subject:
+    needs: branch-subject
+    if: vars.TRUSTED_BRANCH != '' && github.ref == format('refs/heads/{0}', vars.TRUSTED_BRANCH)
+    runs-on: ubuntu-24.04
+    environment: staging
+    permissions:
+      id-token: write
+    steps:
+      - name: Show allow-listed claims of the environment token (apply/deploy roles)
+        run: |
+          token=$(curl -fsS -H "Authorization: bearer ${ACTIONS_ID_TOKEN_REQUEST_TOKEN}" \
+            "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=sts.amazonaws.com" | jq -r .value)
+          echo "::add-mask::${token}"
+          OIDC_TOKEN="${token}" python3 - <<'PY'
+          import base64, json, os
+          payload = os.environ["OIDC_TOKEN"].split(".")[1]
+          claims = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
+          allowed = ["sub", "aud", "ref", "ref_protected", "workflow_ref", "environment", "event_name",
+                     "repository_id", "repository_owner_id"]
+          print(json.dumps({k: claims.get(k) for k in allowed}, indent=2))
+          PY
+      - name: Assume the apply role via OIDC (environment staging)
+        if: vars.AWS_TERRAFORM_APPLY_ROLE_ARN != ''
+        uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4.3.1
+        with:
+          role-to-assume: ${{ vars.AWS_TERRAFORM_APPLY_ROLE_ARN }}
+          aws-region: eu-central-1
+          role-session-name: oidc-subject-check
+      - name: Caller identity (apply role)
+        if: vars.AWS_TERRAFORM_APPLY_ROLE_ARN != ''
+        run: aws sts get-caller-identity --query Arn --output text
+      # Negative proof: the environment token must NOT be accepted by the plan role (its trust
+      # policy requires the exact branch subject). The STS response is never printed.
+      - name: Environment token is refused by the plan role
+        if: vars.AWS_ACCOUNT_ID != ''
+        env:
+          PLAN_ROLE: arn:aws:iam::${{ vars.AWS_ACCOUNT_ID }}:role/adpilot/adpilot-gha-terraform-plan
+        run: |
+          token=$(curl -fsS -H "Authorization: bearer ${ACTIONS_ID_TOKEN_REQUEST_TOKEN}" \
+            "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=sts.amazonaws.com" | jq -r .value)
+          echo "::add-mask::${token}"
+          if env -u AWS_ACCESS_KEY_ID -u AWS_SECRET_ACCESS_KEY -u AWS_SESSION_TOKEN \
+               aws sts assume-role-with-web-identity --region eu-central-1 --role-arn "$PLAN_ROLE" \
+               --role-session-name negative-check --web-identity-token "$token" > /dev/null 2> err.txt; then
+            echo "::error::The plan role accepted the environment token — its trust policy is too broad"; exit 1
+          fi
+          if grep -q "AccessDenied" err.txt; then
+            echo "refused as expected: AccessDenied"
+          else
+            echo "::error::unexpected STS error"; cut -c1-200 err.txt; exit 1
+          fi

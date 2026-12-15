@@ -1,6 +1,8 @@
 # ADR-0020: AI data-classification gate in the model router
 
-* **Status**: Accepted (implemented in M1 step 1)
+* **Status**: Accepted. **Enforcement is planned for M1 step 1 and is not implemented yet.** Until then
+  the control is structural: no external model provider exists in code (only the fake provider), so
+  no data can reach OpenAI/Gemini. Implementing any real provider without this gate is not allowed.
 * **Date**: 2026-11-30
 
 ## Context

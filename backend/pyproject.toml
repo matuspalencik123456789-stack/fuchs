@@ -24,6 +24,7 @@ dependencies = [
     "opentelemetry-instrumentation-fastapi>=0.50b0",
     "opentelemetry-instrumentation-sqlalchemy>=0.50b0",
     "uuid-utils>=0.10",
+    "boto3>=1.44,<2",
 ]
 
 [dependency-groups]
@@ -35,6 +36,8 @@ dev = [
     "mypy>=1.14",
     "import-linter>=2.1",
     "asgi-lifespan>=2.1",
+    "moto[kms]>=5.2,<6",
+    "types-boto3[kms]>=1.44,<2",
 ]
 
 [build-system]

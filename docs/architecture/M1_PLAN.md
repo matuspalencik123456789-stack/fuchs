@@ -1,7 +1,7 @@
 # M1 Implementation Plan — real model providers
 
-* **Status**: Plan for review — **not started** · **Date**: 2026-11-30
-* **Builds on**: M0 (complete except items listed in IMPLEMENTATION_ROADMAP.md §2a), ADR-0006, ADR-0007, ADR-0020, AI_MODEL_ROUTING.md, AI_DATA_HANDLING.md
+* **Status**: Plan for review — **not started** · **Date**: 2026-11-30 · readiness reviewed 2026-12-15 (§9)
+* **Builds on**: M0 (verified on AWS staging 2026-12-15; closing step and follow-ups in IMPLEMENTATION_ROADMAP.md §2a), ADR-0006, ADR-0007, ADR-0020, AI_MODEL_ROUTING.md, AI_DATA_HANDLING.md
 * **Hard constraint**: no real customer data reaches OpenAI or Gemini until Q-08 is closed. All AI tests use synthetic or controlled test data.
 
 ## 1. Goal and scope
@@ -110,5 +110,39 @@ The exact OpenAI field names depend on the API chosen in step 5 (to be verified 
 |---|---|---|
 | Provider accounts + test keys (step 0) | Live smoke tests and evals (steps 4–8); development can proceed on cassettes | Founder/Ops |
 | **Q-08** legal/data-processing review | Any customer data to models (not M1 development) | CTO + Legal |
-| **Q-21** AWS account + Route 53 zone + GitHub `staging` environment | Applying Terraform; running M1 on staging | Founder/Ops |
+| ~~Q-21~~ AWS account + Route 53 zone + GitHub `staging` environment | **resolved 2026-12-15** (account 246152664939, zone `kampely.my`, `staging` environment with reviewer) | — |
 | Keycloak production hosting (Q-01 follow-up) | Launch, not M1 | CTO |
+
+## 9. Readiness check (2026-12-15)
+
+**Entry state.** M0 runs on AWS staging. All 14 DoD items have evidence (STAGING_READINESS.md §6–§7).
+Staging is torn down between windows (disposable model, §8 there). The bootstrap stack and the
+`kampely.my` hosted zone stay.
+
+**Can start now (no owner action, no spend):**
+* **Step 1** (data-classification gate + redaction): code and migration only, fake provider.
+* **Steps 2–3** (router v2, ledger/budgets): fault injection via FakeProvider.
+* **Steps 5–6** translation layer and schema conversion against recorded synthetic fixtures. Step 5
+  starts with the documented API investigation (Responses vs Chat Completions). Record the links and
+  the date; do not rely on memory.
+
+**Needs the owner (involves real money or accounts):**
+| Item | Why the owner | Cheapest path |
+|---|---|---|
+| Step 0: OpenAI API account + key with a hard monthly cap | Prepaid credit / card on the owner's account | Smallest prepaid top-up; project-scoped key; cap in the console |
+| Step 0: Google Gemini API key | Owner's Google account; the paid tier needs billing | Start on the free tier for development smoke tests. Outside the EEA/CH/UK, Google uses unpaid-tier prompts and responses to improve its products, and human reviewers may read them. **From the EEA (the owner is in Slovakia), the paid-service data terms apply to the free tier as well** (Gemini API Additional Terms, effective 2026-03-23, https://aistudio.google.com/docs/terms, read 2026-12-15). Synthetic data only either way (Q-08). Re-check the terms before step 4 |
+| GitHub environment `ai-evals` with the two keys as secrets | Repository settings (this session's proxy cannot write them) | Same pattern as `staging`: required reviewer, `main` only |
+| Next staging window | `deploy-staging` approval | Closes M0 formally (green run + smoke re-run with PR #16) and can host the first M1 integration check |
+
+**Infra follow-ups to fold into M1 (from staging window 1):**
+1. `db_instance_class`: use `db.t4g.small` for windows longer than a few hours. Micro showed swap
+   growth (STAGING_READINESS §7, open items).
+2. CloudWatch Logs KMS `AccessDenied` noise from exec/flow-log roles: investigate before changing
+   any policy.
+3. Run `plan-staging` once in CI so the plan role is proven (set `AWS_TERRAFORM_PLAN_ROLE_ARN`).
+4. Stalled-job recovery on AWS (worker killed *during* a job). This needs a deliberately slow test
+   job; it fits step 2's fault-injection work.
+5. Step 9 (observability) needs an OTel collector on staging. None exists yet; OTel is off in staging.
+
+**Unchanged hard constraint:** no real customer data to external models until Q-08 closes. The
+gate from step 1 must land before any live provider call outside `ai-evals`.

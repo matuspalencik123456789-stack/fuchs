@@ -1,16 +1,21 @@
-# ADPILOT
+# Kampely
+
+> Product name **Kampely** (renamed 2026-12-15 — "ADPILOT" is used by an existing company in the Czech
+> Republic). `adpilot` remains the internal code name: Python package, AWS resources, IAM paths,
+> Keycloak realm id, env prefix `ADP_` (ADR-0021).
 
 Multi-tenant, AI-assisted advertising operations platform for agencies (Google Ads, Meta Ads, TikTok Ads).
 
 * **Architecture**: [`docs/architecture/`](docs/architecture/README.md) (Phase 1 specification, ADRs, spikes)
-* **Status**: Phase 2, milestone **M0 — foundation & walking skeleton** (see [roadmap](docs/architecture/IMPLEMENTATION_ROADMAP.md#2a-m0-status-2026-11-30))
+* **Status**: Phase 2, milestone **M0 CODE COMPLETE — AWS STAGING DEPLOYMENT IN PROGRESS** (see [roadmap](docs/architecture/IMPLEMENTATION_ROADMAP.md#2a-m0-status-updated-2026-11-30-m0-finalization))
 
 ## Repository layout
 
 ```
 backend/    FastAPI modular monolith (Python 3.13, SQLAlchemy 2, Alembic, Procrastinate, Google ADK)
 frontend/   Next.js 16 app + Backend-for-Frontend (OIDC, server-side sessions, /api proxy)
-infra/      bootstrap SQL, Docker Compose (local), Dockerfiles
+infra/      bootstrap SQL, Docker Compose (local), Dockerfiles, Terraform (AWS staging — not applied)
+scripts/    repository checks (action/image pin policy, IAM Access Analyzer validation)
 docs/       architecture, ADRs, spike reports
 ```
 

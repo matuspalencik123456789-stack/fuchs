@@ -26,7 +26,6 @@ services:
   migrate:    build: backend; command: alembic upgrade head; depends_on: postgres
   api:        build: backend; command: uvicorn adpilot.main_api:app --reload
   worker:     build: backend; command: procrastinate worker (all queues)
-  scheduler:  build: backend; command: procrastinate worker --periodic-only (scheduler role)
   web:        build: frontend; command: next dev
 ```
 
@@ -46,14 +45,18 @@ services:
 ### 4a. Staging as built in Terraform (2026-11-30, **not yet applied**)
 `infra/terraform/envs/staging` implements this section with these staging-specific choices (details,
 costs and runbook in `infra/terraform/README.md`):
-* 2 AZs, **single NAT gateway**, S3 gateway endpoint, no interface endpoints; data subnets without internet route.
-* ALB + ACM + Route 53 (`app.` → web, `auth.` → Keycloak) + AWS WAF; **no CloudFront** yet. The API is not
+* **Low-cost, disposable profile by default** (AWS credit budget ~100 USD; `infra/terraform/STAGING_READINESS.md` §8):
+  staging exists only for verification windows and is torn down with the `destroy-staging` workflow.
+* 2 AZs, S3 gateway endpoint, no interface endpoints; data subnets without internet route. Default
+  `task_networking = "public"`: **no NAT gateway**, ECS tasks in the public subnets with public IPv4s
+  (security groups admit no internet traffic to tasks); `"nat"` restores private tasks + single NAT.
+* ALB + ACM + Route 53 (`app.` → web, `auth.` → Keycloak) + AWS WAF (off by default in staging, `enable_waf`); **no CloudFront** yet. The API is not
   routed on the ALB; web reaches it through **ECS Service Connect** (`http://api:8000`).
-* ECS Fargate services web, api, worker (**Fargate Spot**), Keycloak 26.8.2; one-off tasks `migrate` and
+* ECS Fargate services web, api, worker, Keycloak 26.8.2 (all **Fargate Spot** by default, small sizes); one-off tasks `migrate` and
   `db-bootstrap`. Images from ECR (immutable tags = git SHA); base images from **ECR Public** mirrors.
-* RDS PostgreSQL 17 **single-AZ** `db.t4g.small`; ElastiCache **Valkey 8** single node; S3 `assets`/`raw`.
+* RDS PostgreSQL 17 **single-AZ** `db.t4g.micro`; ElastiCache **Valkey 8** single node; S3 `assets`/`raw`.
 * KMS `data` + `credentials` keys; Secrets Manager with ephemeral, write-only generated values.
-* CloudWatch logs/alarms → SNS → e-mail; AWS Budget; GitHub OIDC roles (plan / apply / deploy).
+* CloudWatch logs/alarms → SNS → e-mail; account-wide AWS Budget (gross of credits); GitHub OIDC roles (plan / apply / deploy).
 
 ### 4b. Target production topology
 
@@ -66,7 +69,7 @@ flowchart TB
       WEB[ECS Fargate: web x2+]
       API[ECS Fargate: api x2+]
       WRK[ECS Fargate: worker pools<br/>interactive · ai · ad_ops · sync · default]
-      SCH["ECS Fargate: scheduler x1 (+standby)"]
+      SCH["Periodic tasks: inside every worker task (no scheduler service)"]
       OTC[ECS: otel-collector x2]
       NAT["NAT GW + egress proxy<br/>(domain allow-list)"]
     end
@@ -91,7 +94,7 @@ flowchart TB
 * **Object storage**: S3 buckets with SSE-KMS, versioning on assets/reports, lifecycle rules matching retention, Block Public Access.
 * **Edge**: CloudFront + WAF managed rules + rate-based rules; TLS 1.2+; HSTS.
 * **Egress control**: outbound via NAT + forward proxy with domain allow-list (googleads.googleapis.com, graph.facebook.com, business-api.tiktok.com, api.openai.com, generativelanguage.googleapis.com / Vertex endpoints, Stripe, email provider, AV service, observability endpoint, client websites only through the SSRF-safe fetcher path).
-* **IaC**: Terraform (state in S3 + DynamoDB lock), modules per component, separate workspaces per account.
+* **IaC**: Terraform; state in a versioned, KMS-encrypted S3 bucket with **S3-native locking** (`use_lockfile`, no DynamoDB table); one root module per environment (`infra/terraform/envs/<env>`); CI roles split into plan (read-only + lock file) and apply (protected environment), with a permissions boundary on every role the stack creates (infra/terraform/README.md).
 
 Equivalent GCP mapping (if chosen): Cloud Run (services + worker pools), Cloud SQL, Memorystore, GCS (S3 interoperability or native client behind storage port), Cloud KMS, Secret Manager.
 
@@ -133,7 +136,7 @@ flowchart LR
 * **Telemetry**: OpenTelemetry SDKs in FastAPI (auto-instrumentation: FastAPI, SQLAlchemy, httpx, redis, psycopg), worker (custom spans per job/step/agent/llm/tool/ad-op), Next.js (server spans). OTLP → Collector (attribute scrubbing, tail sampling: keep errors + slow + 10% baseline) → Grafana-compatible backend (Grafana Cloud for MVP to avoid operating Loki/Tempo/Mimir; self-hosted LGTM is the exit option).
 * **Logs**: JSON to stdout via `structlog` (backend) and `pino` (web) with `trace_id`, `span_id`, `request_id`, `organization_id`, `actor`, no secrets/PII (redaction processors + collector filters). Retention 30 days hot.
 * **Metrics/SLOs**: API availability & latency SLOs, job queue latency, sync freshness, ad-op unknown count, LLM error rate & cost, IdP errors. Alerting via Grafana Alerting → PagerDuty/Opsgenie (or email/Slack for MVP).
-* **Health checks**: `/healthz` (process alive), `/readyz` (DB, Redis, migrations head); worker liveness via heartbeat row/metric; scheduler leader heartbeat; synthetic login + read journey every 5 min.
+* **Health checks**: `/healthz` (process alive); `/readyz` (M0: database reachable, schema present, DB revision vs code Alembic head — DB *ahead* stays ready because migrations are expand/contract; Redis not yet checked); worker liveness via Procrastinate heartbeat → `ActiveWorkers` / `WorkerHeartbeatAgeSeconds` EMF metrics and alarms; synthetic login + read journey every 5 min (planned).
 * **Error tracking**: Sentry (EU region) optional for frontend/backend exception grouping (Q-13); otherwise Grafana.
 
 ## 8. Capacity starting point
@@ -146,7 +149,6 @@ flowchart LR
 | worker-ai | 2 × 1 vCPU | queue age > 60 s (bounded by AI rate limits) |
 | worker-ad_ops | 1 × 0.5 vCPU (per-account locks) | queue age > 30 s |
 | worker-sync | 2 × 1 vCPU | sync backlog |
-| scheduler | 1 × 0.25 vCPU | — |
 | RDS | r7g.large Multi-AZ | CPU > 60%, IOPS |
 
 ## 9. Growth path (documented, not built)

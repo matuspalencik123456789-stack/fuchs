@@ -1,11 +1,11 @@
 name: terraform
 
+# No path filter: `static` is a required status check on the trusted branch, and a required check
+# that does not run (path-filtered) would block every unrelated pull request.
 on:
   pull_request:
-    paths: ["infra/terraform/**", "infra/db/**", ".github/workflows/terraform.yml"]
   push:
     branches: [main, "claude/**"]
-    paths: ["infra/terraform/**", "infra/db/**", ".github/workflows/terraform.yml"]
 
 permissions:
   contents: read
@@ -17,29 +17,55 @@ jobs:
   static:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
-      - uses: hashicorp/setup-terraform@v3
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3.1.2
         with:
           terraform_version: ${{ env.TF_VERSION }}
+          terraform_wrapper: false # plain stdout for `terraform show -json` in the policy renderer
       - name: Format
         run: terraform fmt -check -recursive infra/terraform
       - name: Validate (no AWS access needed)
         run: |
-          for d in infra/terraform/bootstrap infra/terraform/modules/network infra/terraform/modules/ecs_service infra/terraform/envs/staging; do
+          for d in infra/terraform/bootstrap infra/terraform/modules/network infra/terraform/modules/ecs_service \
+                   infra/terraform/modules/github_oidc_subjects infra/terraform/modules/ci_iam_policies infra/terraform/envs/staging; do
             echo "::group::$d"
             terraform -chdir="$d" init -backend=false -input=false
             terraform -chdir="$d" validate
             echo "::endgroup::"
           done
+      - name: Policy, OIDC-subject, network and bootstrap tests (offline; mocked providers)
+        run: |
+          for d in infra/terraform/modules/github_oidc_subjects infra/terraform/modules/ci_iam_policies \
+                   infra/terraform/modules/network infra/terraform/bootstrap; do
+            terraform -chdir="$d" init -backend=false -input=false > /dev/null
+            terraform -chdir="$d" test
+          done
+      - name: IAM attack/acceptance scenarios on the rendered documents (local evaluator, not AWS)
+        run: |
+          # with a staging hosted zone, and without one (bootstrap before a domain exists)
+          scripts/validate-iam-policies.sh render 123456789012 adpilot-tfstate-123456789012 Z0000000000000000000 main
+          python3 scripts/check-iam-scenarios.py .iam-policies
+          rm -rf .iam-policies
+          scripts/validate-iam-policies.sh render 123456789012 adpilot-tfstate-123456789012 - main
+          python3 scripts/check-iam-scenarios.py .iam-policies
+          if grep -l route53 .iam-policies/*.json; then echo "::error::Route 53 permissions without a zone"; exit 1; fi
       - name: IaC security scan (Trivy misconfiguration)
         run: |
-          docker run --rm -v "$PWD/infra/terraform:/src:ro" ghcr.io/aquasecurity/trivy:0.67.2 \
+          docker run --rm -v "$PWD/infra/terraform:/src:ro" ghcr.io/aquasecurity/trivy:0.67.2@sha256:e2b22eac59c02003d8749f5b8d9bd073b62e30fefaef5b7c8371204e0a4b0c08 \
             config --exit-code 1 --severity CRITICAL,HIGH,MEDIUM /src
 
   plan-staging:
     needs: static
-    # Runs only once AWS access exists (repository variables set per infra/terraform/README.md).
-    if: vars.AWS_TERRAFORM_PLAN_ROLE_ARN != ''
+    # AWS credentials ONLY for pushes to the single protected branch (vars.TRUSTED_BRANCH).
+    # Pull requests (incl. forks) and claude/** pushes never get an OIDC token or AWS access;
+    # the plan role's trust policy enforces the same with the exact branch subject.
+    if: >-
+      github.event_name == 'push' &&
+      vars.TRUSTED_BRANCH != '' &&
+      github.ref == format('refs/heads/{0}', vars.TRUSTED_BRANCH) &&
+      vars.AWS_TERRAFORM_PLAN_ROLE_ARN != ''
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -49,13 +75,16 @@ jobs:
       TF_VAR_domain_name: ${{ vars.STAGING_DOMAIN }}
       TF_VAR_route53_zone_id: ${{ vars.STAGING_ROUTE53_ZONE_ID }}
       TF_VAR_alarm_email: ${{ vars.STAGING_ALARM_EMAIL }}
+      TF_VAR_trusted_branch: ${{ vars.TRUSTED_BRANCH }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: aws-actions/configure-aws-credentials@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4.3.1
         with:
           role-to-assume: ${{ vars.AWS_TERRAFORM_PLAN_ROLE_ARN }}
           aws-region: eu-central-1
-      - uses: hashicorp/setup-terraform@v3
+      - uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3.1.2
         with:
           terraform_version: ${{ env.TF_VERSION }}
       - name: Init (remote state)

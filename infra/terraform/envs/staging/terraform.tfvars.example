@@ -4,6 +4,10 @@ domain_name     = "staging.adpilot.example"
 route53_zone_id = "Z0123456789ABCDEFGHIJ"
 alarm_email     = "ops@adpilot.example"
 
+# The ONE protected branch allowed to deploy (must equal bootstrap's trusted_branch and the
+# deployment-branch rule of the GitHub environment "staging"). Never a claude/* branch.
+trusted_branch = "main"
+
 # Set by the deploy workflow; leave as is for the very first apply.
 # app_image_tag      = "<git-sha>"
 # keycloak_image_tag = "<git-sha>"

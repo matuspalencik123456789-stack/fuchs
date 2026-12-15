@@ -4,8 +4,15 @@ terraform {
   required_providers {
     aws = { source = "hashicorp/aws", version = "~> 6.0" }
   }
-  # Bootstrap keeps LOCAL state on purpose (it creates the remote-state bucket).
-  # After the first apply, optionally migrate it into the bucket — see ../README.md.
+  # Steady state: bootstrap's own state lives in the bucket it creates, under
+  # bootstrap/terraform.tfstate (encrypted with the state key). The CI roles cannot read it: their
+  # S3 and KMS permissions are limited to the staging/ prefix. Applied by a human administrator
+  # only — never by CI. The FIRST run (bucket does not exist yet) uses a local override and then
+  # migrates; see ../README.md "1. Bootstrap the account".
+  backend "s3" {
+    use_lockfile = true
+    encrypt      = true
+  }
 }
 
 provider "aws" {
@@ -16,7 +23,7 @@ provider "aws" {
       Environment = "shared"
       ManagedBy   = "terraform"
       Stack       = "bootstrap"
-      Repository  = var.github_repository
+      Repository  = "${var.github_owner}/${var.github_repository_name}"
     }
   }
 }

@@ -29,3 +29,7 @@ tfplan
 *.tfvars
 !*.tfvars.example
 crash.log
+.iam-policies/
+# Terraform: per-operator backend settings and one-off local overrides (bootstrap first run)
+backend.hcl
+*_override.tf

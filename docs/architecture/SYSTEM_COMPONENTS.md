@@ -264,7 +264,7 @@ sequenceDiagram
 ```mermaid
 sequenceDiagram
   autonumber
-  participant S as scheduler
+  participant S as periodic task in worker
   participant Q as job queue
   participant W as worker (sync)
   participant RL as Redis token bucket
@@ -290,7 +290,7 @@ sequenceDiagram
 ```mermaid
 sequenceDiagram
   autonumber
-  participant S as scheduler
+  participant S as periodic task in worker
   participant W as worker
   participant PA as Performance Analyst Agent
   participant OA as Optimization Agent

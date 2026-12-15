@@ -10,6 +10,12 @@ sleep to simulate I/O. No AI calls, no external services.
 Needs a PostgreSQL superuser URL in ADP_TEST_ADMIN_URL; creates/drops database
 `adpilot_load`. Prints a JSON report; exit code 1 if any run is lost or a step is
 executed twice.
+
+DESTRUCTIVE for the target server (see scripts/loadtest_guard.py): it resets the passwords of
+the cluster-wide ADPILOT roles. Non-local servers need `--i-understand-this-resets-role-passwords-on
+<exact host>`; staging/production-looking hosts and non-`adpilot-loadtest-*` RDS endpoints are always
+refused. Never point it at the staging RDS instance (staging runbook in
+docs/architecture/spikes/loadtest-queue-2026-11-30.md).
 """
 
 from __future__ import annotations
@@ -227,8 +233,25 @@ def main() -> int:
     parser.add_argument(
         "--rate", type=float, default=None, help="open-loop mode: start workers first, then enqueue at RATE runs/s"
     )
+    parser.add_argument(
+        "--i-understand-this-resets-role-passwords-on",
+        dest="confirmed_host",
+        metavar="HOST",
+        help="required for any non-local server: the exact host name; the server MUST be disposable",
+    )
     parser.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
+
+    if not args.worker:
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        from loadtest_guard import UnsafeTarget, check_target
+
+        try:
+            host = check_target(ADMIN, args.confirmed_host)
+        except UnsafeTarget as exc:
+            parser.error(str(exc))
+        if host not in {"localhost", "127.0.0.1", "::1"}:
+            print(f"WARNING: resetting ADPILOT role passwords and dropping adpilot_load on {host}", file=sys.stderr)
 
     if args.worker:  # child process: run a worker with the load-test definition registered
         from adpilot.core.jobs import job_app

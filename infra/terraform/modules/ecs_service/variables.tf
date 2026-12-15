@@ -53,10 +53,10 @@ variable "secrets_kms_key_arns" {
   default = []
 }
 
-variable "task_role_policy_json" {
-  description = "Inline policy for the task (application) role; null = no AWS permissions."
-  type        = string
-  default     = null
+variable "task_role_policies" {
+  description = "Inline policies for the task (application) role: name => policy JSON. Keys must be static strings (plan-time known); {} = no AWS permissions."
+  type        = map(string)
+  default     = {}
 }
 
 variable "subnet_ids" {
@@ -110,6 +110,12 @@ variable "service_connect_server" {
   default     = null
 }
 
+variable "assign_public_ip" {
+  description = "Public IPv4 on the task ENI (only for public subnets without NAT). Ingress is still limited by the security groups."
+  type        = bool
+  default     = false
+}
+
 variable "capacity_provider" {
   type    = string
   default = "FARGATE"
@@ -155,4 +161,22 @@ variable "stop_timeout" {
   description = "Seconds between SIGTERM and SIGKILL (workers need time to finish a step)."
   type        = number
   default     = 30
+}
+
+variable "iam_path" {
+  description = "IAM path for roles created by this module; the apply role may only manage /adpilot/staging/."
+  type        = string
+  validation {
+    condition     = can(regex("^/adpilot/[a-z0-9-]+/$", var.iam_path))
+    error_message = "iam_path must look like /adpilot/<environment>/."
+  }
+}
+
+variable "permissions_boundary_arn" {
+  description = "Permissions boundary (from ../bootstrap) attached to every role this module creates. Required."
+  type        = string
+  validation {
+    condition     = can(regex("^arn:aws[a-z-]*:iam::[0-9]{12}:policy/adpilot/", var.permissions_boundary_arn))
+    error_message = "permissions_boundary_arn must be the ADPILOT boundary policy ARN."
+  }
 }

@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+import re
 from enum import StrEnum
 from functools import lru_cache
 
-from pydantic import Field, SecretStr
+from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -14,6 +15,18 @@ class Environment(StrEnum):
     CI = "ci"
     STAGING = "staging"
     PRODUCTION = "production"
+
+
+class KmsProvider(StrEnum):
+    LOCAL = "local"  # local AES master key — local development and CI only
+    UNAVAILABLE = "unavailable"  # deployed without a real KMS provider: every use fails closed
+    AWS = "aws"  # AWS KMS customer-managed key (GenerateDataKey / Decrypt), deployed environments
+
+
+_LOCAL_KMS_ENVIRONMENTS = frozenset({Environment.LOCAL, Environment.CI})
+# A full KEY ARN only: a bare key id or alias would resolve in whatever account/region the
+# credentials point at, and an alias can be retargeted to another key. Rotation keeps the ARN.
+_KMS_KEY_ARN = re.compile(r"arn:aws[a-z-]*:kms:[a-z0-9-]+:\d{12}:key/(mrk-)?[0-9a-f-]{32,36}")
 
 
 class Settings(BaseSettings):
@@ -38,9 +51,14 @@ class Settings(BaseSettings):
     oidc_allowed_algs: list[str] = Field(default_factory=lambda: ["RS256", "ES256"])
     oidc_leeway_seconds: int = 30
 
-    # Envelope encryption: local key provider only outside production.
-    kms_provider: str = "local"
+    # Envelope encryption. Unset → "local" in local/ci, "unavailable" in staging/production.
+    # The local dev key is refused outside local/ci (fail closed, see _check_kms_provider).
+    kms_provider: KmsProvider | None = None
     local_kms_master_key_b64: SecretStr | None = None
+    # AWS KMS (kms_provider="aws"): the customer-managed key that wraps credential DEKs, as a full
+    # key ARN, and its region. Both required — no implicit default key, no guessing.
+    kms_credentials_key_id: str | None = None
+    aws_region: str | None = None
 
     otel_enabled: bool = False
     otel_exporter_endpoint: str = "http://localhost:4318"
@@ -52,10 +70,21 @@ class Settings(BaseSettings):
     def is_production(self) -> bool:
         return self.env == Environment.PRODUCTION
 
+    @model_validator(mode="after")
+    def _check_kms_provider(self) -> Settings:
+        if self.kms_provider is None:
+            self.kms_provider = KmsProvider.LOCAL if self.env in _LOCAL_KMS_ENVIRONMENTS else KmsProvider.UNAVAILABLE
+        if self.kms_provider is KmsProvider.LOCAL and self.env not in _LOCAL_KMS_ENVIRONMENTS:
+            raise ValueError(f"the local KMS key provider is not allowed in environment {self.env.value!r}")
+        if self.kms_provider is KmsProvider.AWS:
+            key = self.kms_credentials_key_id or ""
+            if not _KMS_KEY_ARN.fullmatch(key):
+                raise ValueError("kms_provider 'aws' needs ADP_KMS_CREDENTIALS_KEY_ID = a full KMS key ARN")
+            if not self.aws_region or self.aws_region != key.split(":")[3]:
+                raise ValueError("kms_provider 'aws' needs ADP_AWS_REGION matching the region of the key ARN")
+        return self
+
 
 @lru_cache
 def get_settings() -> Settings:
-    settings = Settings()
-    if settings.is_production and settings.kms_provider == "local":
-        raise RuntimeError("Local KMS provider is not allowed in production")
-    return settings
+    return Settings()

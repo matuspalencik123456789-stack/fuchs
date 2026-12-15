@@ -39,14 +39,14 @@ Review date: 2026-11-30. Method: each checklist question answered against the do
 
 ## 3. Unresolved issues (not hidden)
 
-1. **ADK feasibility for our router and structured output with tools** — spike required (Q-03). Fallback options defined.
-2. **Procrastinate operational semantics** at our usage (locks, abort, periodic HA) — spike required (Q-04).
+1. ~~**ADK feasibility for our router and structured output with tools** — spike required (Q-03).~~ *Resolved in M0 (2026-11-30): feasible, [spikes/Q-03](spikes/Q-03-adk-router-adapter.md).*
+2. ~~**Procrastinate operational semantics** at our usage (locks, abort, periodic HA) — spike required (Q-04).~~ *Resolved in M0 (2026-11-30): sufficient, crash recovery verified, [spikes/Q-04](spikes/Q-04-procrastinate-semantics.md); throughput on staging still to be measured.*
 3. **TikTok operating parameters** (rate limits, review, sandbox, regional availability) — unverified (Q-16).
 4. **Meta creative upload & special ad category fields; Google per-campaign-type creation support in v26; `validate_only` coverage** — [Investigate] items in feasibility report, to be verified in M4–M6 with real accounts.
 5. **Reference tags in entity names** for reconciliation are visible and user-removable; ambiguous reconciliation ends in `needs_human`. Acceptable but imperfect.
 6. **Seat counting for client approvers** depends on Q-05 (membership model).
 7. **Legal**: retention periods, DPA, AI-content disclosure (Q-07, Q-19).
-8. **IdP vendor, cloud provider, billing provider** choices are proposed, not final (Q-01, Q-14, Q-11); all sit behind standard protocols or ports.
+8. **IdP vendor, cloud provider, billing provider** choices are proposed, not final (Q-01, Q-14, Q-11); all sit behind standard protocols or ports. *Update 2026-11-30: Q-14 closed (AWS eu-central-1, ADR-0013); Q-01 decided for M1 (keep Keycloak), production hosting open; Q-11 open.*
 9. **Google Explorer access (2,880 ops/day)** is insufficient beyond a handful of accounts; production rollout requires Basic access (brand verification) — schedule risk.
 
 ## 4. Readiness statement

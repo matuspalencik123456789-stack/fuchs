@@ -17,7 +17,7 @@ jobs:
     runs-on: ubuntu-24.04
     services:
       postgres:
-        image: postgres:17-alpine
+        image: postgres:17-alpine@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73
         env:
           POSTGRES_PASSWORD: postgres
         ports: ["5432:5432"]
@@ -30,8 +30,10 @@ jobs:
       ADP_TEST_ADMIN_URL: postgresql://postgres:postgres@localhost:5432/postgres
       ADP_TEST_REQUIRE_DB: "1"
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
         with:
           version: "0.11.32"
           enable-cache: true
@@ -55,11 +57,13 @@ jobs:
       run:
         working-directory: frontend
     steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
         with:
           package_json_file: frontend/package.json
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
           cache: pnpm
@@ -83,23 +87,30 @@ jobs:
             context: backend
             dockerfile: infra/docker/backend.Dockerfile
             smoke: python -c "import adpilot.main_api, adpilot.main_worker"
-            gate: CRITICAL,HIGH
+            block_fixable_high: true
           - name: web
             context: frontend
             dockerfile: infra/docker/frontend.Dockerfile
             smoke: test -f server.js
-            gate: CRITICAL,HIGH
-          # Third-party base: gate on CRITICAL; HIGH findings are reported (upstream fixes tracked).
+            block_fixable_high: true
+          # Third-party image: CRITICAL blocks (fixed or not); HIGH is reported (Q-22, upstream fixes tracked).
           - name: keycloak
             context: infra/keycloak
             dockerfile: infra/docker/keycloak.Dockerfile
             smoke: test -f /opt/keycloak/data/import/adpilot-realm.json
-            gate: CRITICAL
+            block_fixable_high: false
     steps:
-      - uses: actions/checkout@v4
-      - uses: docker/setup-buildx-action@v3
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+      # Busts the cached OS-upgrade layer at least daily, so newly fixed packages are installed
+      # (otherwise the fixable-HIGH gate fails on a stale cache, or worse, passes on old scans).
+      - name: OS patch date
+        id: patch
+        run: echo "date=$(date -u +%Y-%m-%d)" >> "$GITHUB_OUTPUT"
       - name: Build
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
           context: ${{ matrix.context }}
           file: ${{ matrix.dockerfile }}
@@ -108,51 +119,62 @@ jobs:
           tags: adpilot-${{ matrix.name }}:ci
           build-args: |
             BASE_REGISTRY=mirror.gcr.io/library
+            OS_PATCH_DATE=${{ steps.patch.outputs.date }}
           cache-from: type=gha,scope=${{ matrix.name }}
           cache-to: type=gha,mode=max,scope=${{ matrix.name }}
       - name: Smoke test (runs as non-root)
         run: |
           docker run --rm --entrypoint sh adpilot-${{ matrix.name }}:ci -c '${{ matrix.smoke }} && test "$(id -u)" != "0"'
-      - name: Vulnerability scan (gate)
+      # Gate 1 — every CRITICAL blocks, including ones without a fixed version: no
+      # --ignore-unfixed here (it would silently pass e.g. Debian "will_not_fix" CRITICALs).
+      - name: Vulnerability gate — CRITICAL, fixed or unfixed (blocking)
         run: |
-          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock ghcr.io/aquasecurity/trivy:0.67.2 \
-            image --exit-code 1 --ignore-unfixed --severity ${{ matrix.gate }} --no-progress adpilot-${{ matrix.name }}:ci
-      - name: Vulnerability report (HIGH, informational)
-        if: matrix.gate == 'CRITICAL'
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock ghcr.io/aquasecurity/trivy:0.67.2@sha256:e2b22eac59c02003d8749f5b8d9bd073b62e30fefaef5b7c8371204e0a4b0c08 \
+            image --exit-code 1 --severity CRITICAL --no-progress adpilot-${{ matrix.name }}:ci
+      # Gate 2 — HIGH findings that HAVE a fix block our own images (we can act on them).
+      - name: Vulnerability gate — fixable HIGH (blocking)
+        if: matrix.block_fixable_high
         run: |
-          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock ghcr.io/aquasecurity/trivy:0.67.2 \
-            image --exit-code 0 --ignore-unfixed --severity HIGH --no-progress adpilot-${{ matrix.name }}:ci
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock ghcr.io/aquasecurity/trivy:0.67.2@sha256:e2b22eac59c02003d8749f5b8d9bd073b62e30fefaef5b7c8371204e0a4b0c08 \
+            image --exit-code 1 --ignore-unfixed --severity HIGH --no-progress adpilot-${{ matrix.name }}:ci
+      # Report — every HIGH incl. unfixed, so nothing is hidden from reviewers.
+      - name: Vulnerability report — all HIGH incl. unfixed (informational)
+        run: |
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock ghcr.io/aquasecurity/trivy:0.67.2@sha256:e2b22eac59c02003d8749f5b8d9bd073b62e30fefaef5b7c8371204e0a4b0c08 \
+            image --exit-code 0 --severity HIGH --no-progress adpilot-${{ matrix.name }}:ci
 
   e2e:
     needs: [backend, frontend]
     runs-on: ubuntu-24.04
     services:
       postgres:
-        image: postgres:17-alpine
+        image: postgres:17-alpine@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73
         env:
           POSTGRES_PASSWORD: postgres
         ports: ["5432:5432"]
         options: >-
           --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 20
       redis:
-        image: redis:7-alpine
+        image: redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
         ports: ["6379:6379"]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
       - name: Start Keycloak with the local realm
         run: |
           docker run -d --name keycloak -p 8080:8080 \
             -e KC_BOOTSTRAP_ADMIN_USERNAME=admin -e KC_BOOTSTRAP_ADMIN_PASSWORD=admin \
             -v "$PWD/infra/compose/keycloak/adpilot-realm.json:/opt/keycloak/data/import/adpilot-realm.json:ro" \
-            quay.io/keycloak/keycloak:26.8.2 start-dev --import-realm
-      - uses: astral-sh/setup-uv@v6
+            quay.io/keycloak/keycloak:26.8.2@sha256:7e66a96e4739239070aeaf72e4c5decf0f7f682cfc725b9f7ea2b336eaba38b3 start-dev --import-realm
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
         with:
           version: "0.11.32"
           enable-cache: true
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
         with:
           package_json_file: frontend/package.json
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
           cache: pnpm
@@ -167,12 +189,17 @@ jobs:
         run: pnpm install --frozen-lockfile && pnpm build && pnpm exec playwright install --with-deps chromium
       - name: Start api, worker, web
         run: |
-          set -a; . infra/compose/app.env; ADP_OTEL_ENABLED=false; set +a
+          set -a; . infra/compose/app.env; set +a
+          export ADP_OTEL_ENABLED=false
           (cd backend && nohup uv run uvicorn --factory adpilot.main_api:app --port 8000 > /tmp/api.log 2>&1 &)
           (cd backend && nohup uv run python -m adpilot.main_worker > /tmp/worker.log 2>&1 &)
           (cd frontend && NODE_ENV=production nohup pnpm start > /tmp/web.log 2>&1 &)
-          for i in $(seq 1 60); do curl -sf http://localhost:8080/realms/adpilot/.well-known/openid-configuration > /dev/null && break; sleep 3; done
-          for i in $(seq 1 30); do curl -sf http://localhost:8000/readyz > /dev/null && break; sleep 2; done
+          wait_for () {  # url, attempts, delay — fail the step instead of continuing half-started
+            for _ in $(seq 1 "$2"); do curl -sf "$1" > /dev/null && return 0; sleep "$3"; done
+            echo "::error::not ready: $1"; tail -n 50 /tmp/api.log /tmp/worker.log /tmp/web.log; return 1
+          }
+          wait_for http://localhost:8080/realms/adpilot/.well-known/openid-configuration 60 3
+          wait_for http://localhost:8000/readyz 30 2
       - name: Smoke test (browser)
         working-directory: frontend
         run: pnpm e2e:smoke
@@ -180,23 +207,42 @@ jobs:
         if: failure()
         run: tail -n 200 /tmp/api.log /tmp/worker.log /tmp/web.log
 
+  workflow-lint:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: actionlint (digest-pinned image; includes shellcheck for run blocks)
+        run: |
+          docker run --rm -v "$PWD:/repo:ro" --workdir /repo \
+            mirror.gcr.io/rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667 -color
+      - name: Actions pinned to commit SHAs, images pinned to digests
+        run: scripts/check-workflow-pins.sh
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
+        with:
+          version: "0.11.32"
+      - name: OIDC trust rules (id-token only for trusted-branch jobs, never for pull requests)
+        run: uv run --no-project --with pyyaml==6.0.4 python scripts/check-workflow-trust.py
+
   security:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
+          persist-credentials: false
           fetch-depth: 0
       - name: Secret scan
-        uses: gitleaks/gitleaks-action@v2
+        uses: gitleaks/gitleaks-action@ff98106e4c7b2bc287b24eaf42907196329070c7 # v2.3.9
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      - uses: astral-sh/setup-uv@v6
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
         with:
           version: "0.11.32"
       - name: Python dependency audit
         working-directory: backend
-        run: uv export --frozen --no-dev --no-emit-project --format requirements-txt > /tmp/req.txt && uvx pip-audit -r /tmp/req.txt --disable-pip
-      - uses: pnpm/action-setup@v4
+        run: uv export --frozen --no-dev --no-emit-project --format requirements-txt > /tmp/req.txt && uvx pip-audit@2.10.1 -r /tmp/req.txt --disable-pip
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
         with:
           package_json_file: frontend/package.json
       - name: Node dependency audit (production deps)

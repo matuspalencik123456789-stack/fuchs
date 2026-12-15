@@ -55,9 +55,10 @@ data "aws_iam_policy_document" "ecs_tasks_assume" {
 
 # Execution role: pull image, write logs, read ONLY this service's secrets.
 resource "aws_iam_role" "execution" {
-  name               = "${var.name}-exec"
-  path               = "/adpilot/"
-  assume_role_policy = data.aws_iam_policy_document.ecs_tasks_assume.json
+  name                 = "${var.name}-exec"
+  path                 = var.iam_path
+  permissions_boundary = var.permissions_boundary_arn
+  assume_role_policy   = data.aws_iam_policy_document.ecs_tasks_assume.json
 }
 
 resource "aws_iam_role_policy_attachment" "execution_base" {
@@ -89,16 +90,19 @@ resource "aws_iam_role_policy" "execution_secrets" {
 
 # Task role: what the application itself may call. Empty unless a policy is given.
 resource "aws_iam_role" "task" {
-  name               = "${var.name}-task"
-  path               = "/adpilot/"
-  assume_role_policy = data.aws_iam_policy_document.ecs_tasks_assume.json
+  name                 = "${var.name}-task"
+  path                 = var.iam_path
+  permissions_boundary = var.permissions_boundary_arn
+  assume_role_policy   = data.aws_iam_policy_document.ecs_tasks_assume.json
 }
 
+# for_each over a map with STATIC keys: the policy JSON is only known after apply (it embeds
+# bucket/KMS ARNs), so `count = json == null ? 0 : 1` cannot be planned on a fresh account.
 resource "aws_iam_role_policy" "task" {
-  count  = var.task_role_policy_json == null ? 0 : 1
-  name   = "app"
-  role   = aws_iam_role.task.id
-  policy = var.task_role_policy_json
+  for_each = var.task_role_policies
+  name     = each.key
+  role     = aws_iam_role.task.id
+  policy   = each.value
 }
 
 data "aws_iam_policy_document" "exec_command" {
@@ -160,7 +164,7 @@ resource "aws_ecs_service" "this" {
   network_configuration {
     subnets          = var.subnet_ids
     security_groups  = var.security_group_ids
-    assign_public_ip = false
+    assign_public_ip = var.assign_public_ip
   }
 
   deployment_circuit_breaker {

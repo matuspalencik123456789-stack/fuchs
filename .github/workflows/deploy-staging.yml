@@ -10,10 +10,13 @@ on:
         description: "Run the db-bootstrap task (first deploy, or after bumping secrets_version)"
         type: boolean
         default: false
+      apply_infra_changes:
+        description: "Also apply NON-image infrastructure changes (only after reviewing the plan shown by a run without this flag)"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
-  id-token: write
 
 concurrency:
   group: deploy-staging
@@ -26,30 +29,42 @@ env:
 
 jobs:
   deploy:
+    # Defence in depth: the GitHub environment "staging" must also restrict deployment
+    # branches to TRUSTED_BRANCH — the OIDC environment subject does not contain the ref.
+    if: vars.TRUSTED_BRANCH != '' && github.ref == format('refs/heads/{0}', vars.TRUSTED_BRANCH)
     runs-on: ubuntu-24.04
     environment: staging
+    permissions:
+      contents: read
+      id-token: write
     env:
       TF_VAR_aws_account_id: ${{ vars.AWS_ACCOUNT_ID }}
       TF_VAR_domain_name: ${{ vars.STAGING_DOMAIN }}
       TF_VAR_route53_zone_id: ${{ vars.STAGING_ROUTE53_ZONE_ID }}
       TF_VAR_alarm_email: ${{ vars.STAGING_ALARM_EMAIL }}
+      TF_VAR_trusted_branch: ${{ vars.TRUSTED_BRANCH }}
     steps:
       - name: Require staging configuration
         run: |
+          if [ "${{ github.ref }}" != "refs/heads/${{ vars.TRUSTED_BRANCH }}" ]; then
+            echo "::error::Deploys run only from the trusted branch"; exit 1
+          fi
           for v in "${{ vars.AWS_ACCOUNT_ID }}" "${{ vars.AWS_DEPLOY_ROLE_ARN }}" "${{ vars.AWS_TERRAFORM_APPLY_ROLE_ARN }}" \
                    "${{ vars.TF_STATE_BUCKET }}" "${{ vars.STAGING_DOMAIN }}" "${{ vars.STAGING_ROUTE53_ZONE_ID }}"; do
             if [ -z "$v" ]; then echo "::error::Staging is not configured. See infra/terraform/README.md"; exit 1; fi
           done
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
 
       # ---------------------------------------------------------------- images
-      - uses: aws-actions/configure-aws-credentials@v4
+      - uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4.3.1
         with:
           role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
           aws-region: ${{ env.AWS_REGION }}
       - id: ecr
-        uses: aws-actions/amazon-ecr-login@v2
-      - uses: docker/setup-buildx-action@v3
+        uses: aws-actions/amazon-ecr-login@7290e214a610b32bc0eef81748948b6d466a8783 # v2.2.0
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
       - name: Build and push images (tag = commit SHA; repositories are immutable)
         env:
           REGISTRY: ${{ steps.ecr.outputs.registry }}
@@ -59,11 +74,11 @@ jobs:
           docker buildx build --push -f infra/docker/keycloak.Dockerfile -t "$REGISTRY/adpilot/keycloak:$TAG" infra/keycloak
 
       # ------------------------------------------------------------- terraform
-      - uses: aws-actions/configure-aws-credentials@v4
+      - uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4.3.1
         with:
           role-to-assume: ${{ vars.AWS_TERRAFORM_APPLY_ROLE_ARN }}
           aws-region: ${{ env.AWS_REGION }}
-      - uses: hashicorp/setup-terraform@v3
+      - uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3.1.2
         with:
           terraform_version: ${{ env.TF_VERSION }}
           terraform_wrapper: false
@@ -80,6 +95,25 @@ jobs:
         run: |
           echo "APP_CURRENT=$(terraform output -raw app_image_tag 2>/dev/null || echo bootstrap)" >> "$GITHUB_ENV"
           echo "KC_CURRENT=$(terraform output -raw keycloak_image_tag 2>/dev/null || echo bootstrap)" >> "$GITHUB_ENV"
+      # Human review of infrastructure changes: plan with the CURRENT image tags (no rollout). Any
+      # remaining diff is an infrastructure change; it is shown in the job summary and the deploy
+      # stops unless the operator re-runs with apply_infra_changes=true after reviewing it.
+      - name: Guard — infrastructure changes need an explicit, reviewed decision
+        working-directory: infra/terraform/envs/staging
+        run: |
+          set +e
+          terraform plan -input=false -lock-timeout=5m -detailed-exitcode -no-color \
+            -var "app_image_tag=$APP_CURRENT" -var "keycloak_image_tag=$KC_CURRENT" \
+            -var "migrate_image_tag=$APP_CURRENT" > /tmp/infra-plan.txt
+          code=$?
+          set -e
+          { echo "### Infrastructure changes in ${TAG} (image rollout excluded)"; echo '```'
+            grep -E '^ *[-+~]|Plan:|No changes' /tmp/infra-plan.txt | tail -n 120; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$code" -eq 1 ]; then echo "::error::terraform plan failed"; tail -n 40 /tmp/infra-plan.txt; exit 1; fi
+          if [ "$code" -eq 2 ] && [ "${{ inputs.apply_infra_changes }}" != "true" ]; then
+            echo "::error::This commit changes infrastructure. Review the plan in the job summary, then re-run with apply_infra_changes=true."
+            exit 1
+          fi
       - working-directory: infra/terraform/envs/staging
         run: |
           terraform apply -input=false -auto-approve -lock-timeout=5m \
@@ -90,7 +124,7 @@ jobs:
         run: |
           run_task () {
             family=$(jq -r ".$1" /tmp/tasks.json)
-            net=$(jq -c '{awsvpcConfiguration:{subnets:.subnets,securityGroups:.security_groups,assignPublicIp:"DISABLED"}}' /tmp/tasks.json)
+            net=$(jq -c '{awsvpcConfiguration:{subnets:.subnets,securityGroups:.security_groups,assignPublicIp:.assign_public_ip}}' /tmp/tasks.json)
             arn=$(aws ecs run-task --cluster "$CLUSTER" --task-definition "$family" --launch-type FARGATE \
                   --network-configuration "$net" --query 'tasks[0].taskArn' --output text)
             echo "started $1: $arn"

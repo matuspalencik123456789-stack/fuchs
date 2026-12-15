@@ -71,7 +71,7 @@ Workflow version pinning: running instances keep their `definition_version`; new
 | `partitions.ensure_future()` | default | monthly | platform job |
 | `audit.verify_chain(org)` | default | weekly | |
 
-Scheduler: Procrastinate periodic tasks registered in a dedicated `scheduler` process; per-org fan-out happens in a platform job that **only enqueues** tenant jobs (with `organization_id` in args).
+Scheduling: Procrastinate periodic tasks run in **every worker** (the database de-duplicates deferrals per periodic id + timestamp; no dedicated `scheduler` process — spike Q-04); per-org fan-out happens in a platform job that **only enqueues** tenant jobs (with `organization_id` in args).
 
 ## 5. Retry policies
 
@@ -102,7 +102,7 @@ Procrastinate marks jobs `failed` after max attempts (they remain in the jobs ta
 
 ## 9. Scheduling semantics and time zones
 
-* Cron expressions stored with the **client's timezone** (e.g., optimization after local morning sync, reports Monday 08:00 local). The scheduler evaluates due policies every 5 minutes and enqueues with queueing locks.
+* Cron expressions stored with the **client's timezone** (e.g., optimization after local morning sync, reports Monday 08:00 local). A periodic task evaluates due policies every 5 minutes and enqueues with queueing locks.
 * DST: schedules use wall-clock in tz via `zoneinfo`; skipped/duplicated hours handled by the "due since last run" rule.
 
 ## 10. Monitoring

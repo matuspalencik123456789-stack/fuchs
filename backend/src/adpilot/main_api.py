@@ -8,13 +8,13 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request, Response
 from fastapi.responses import JSONResponse
-from sqlalchemy import text
 
 from adpilot.core.config import Settings, get_settings
 from adpilot.core.db import get_database
 from adpilot.core.errors import install_error_handlers
 from adpilot.core.ids import new_id
 from adpilot.core.logging import configure_logging
+from adpilot.core.readiness import check_readiness
 from adpilot.core.security.jwt import JwtVerifier
 from adpilot.core.telemetry import configure_telemetry
 
@@ -34,7 +34,7 @@ def create_app(settings: Settings | None = None, verifier: JwtVerifier | None = 
         await get_database().dispose()
 
     app = FastAPI(
-        title="ADPILOT API", version="0.1.0", lifespan=lifespan, docs_url=None if settings.is_production else "/docs"
+        title="Kampely API", version="0.1.0", lifespan=lifespan, docs_url=None if settings.is_production else "/docs"
     )
     app.state.settings = settings
     app.state.jwt_verifier = verifier or JwtVerifier(
@@ -62,16 +62,8 @@ def create_app(settings: Settings | None = None, verifier: JwtVerifier | None = 
 
     @app.get("/readyz", include_in_schema=False)
     async def readyz() -> Response:
-        try:
-            async with get_database().transaction() as session:
-                version = (
-                    await session.execute(text("SELECT to_regclass('app.organizations') IS NOT NULL"))
-                ).scalar_one()
-            return JSONResponse(
-                {"status": "ready" if version else "migrations_pending"}, status_code=200 if version else 503
-            )
-        except Exception:  # noqa: BLE001 - readiness must never raise
-            return JSONResponse({"status": "unavailable"}, status_code=503)
+        result = await check_readiness(get_database())
+        return JSONResponse(result.body(), status_code=result.http_status)
 
     from adpilot.modules.audit.api import router as audit_router
     from adpilot.modules.clients.api import router as clients_router

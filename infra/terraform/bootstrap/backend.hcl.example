@@ -1,0 +1,6 @@
+# Copy to backend.hcl (git-ignored) and run: terraform init -backend-config=backend.hcl
+# Only after the first apply has created the bucket and key (see ../README.md).
+bucket     = "adpilot-tfstate-123456789012"
+key        = "bootstrap/terraform.tfstate"
+region     = "eu-central-1"
+kms_key_id = "alias/adpilot-terraform-state"

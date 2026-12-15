@@ -1,6 +1,8 @@
-// M0 end-to-end smoke test against a running local stack (Keycloak + api + worker + web).
-// The web app must be a production build (`make web-prod`): the dev server's CSP is relaxed.
+// M0 end-to-end smoke test against a running stack (Keycloak + api + worker + web).
+// Locally the web app must be a production build (`make web-prod`): the dev server's CSP is relaxed.
 //   node e2e/m0-smoke.mjs            (BASE_URL defaults to http://localhost:3000)
+// Against staging: BASE_URL=https://app.<domain> plus the two test users of that realm
+// (ALICE_USER/ALICE_PASSWORD, BOB_USER/BOB_PASSWORD, BOB_EMAIL). Defaults = local dev realm.
 // Exercises: OIDC login via BFF, HttpOnly session, org creation, client creation,
 // demo workflow (ADK agent via fake model) + human ack, invitation of a second user,
 // client-scope isolation for that user, CSRF rejection, logout.
@@ -10,7 +12,16 @@ const { chromium } = createRequire(import.meta.url)("playwright");
 import assert from "node:assert/strict";
 
 const BASE = process.env.BASE_URL ?? "http://localhost:3000";
+// Over HTTPS the BFF uses the __Host- prefix (Secure, Path=/, no Domain).
+const SECURE = BASE.startsWith("https://");
+const SID = SECURE ? "__Host-adp_sid" : "adp_sid";
 const slug = `acme-${Date.now().toString(36)}`;
+const ALICE = { user: process.env.ALICE_USER ?? "alice", password: process.env.ALICE_PASSWORD ?? "alice-dev-password" };
+const BOB = {
+  user: process.env.BOB_USER ?? "bob",
+  password: process.env.BOB_PASSWORD ?? "bob-dev-password",
+  email: process.env.BOB_EMAIL ?? "bob@example.com",
+};
 
 async function login(page, username, password) {
   await page.waitForURL(/\/realms\/adpilot\/protocol\/openid-connect\/auth/);
@@ -28,16 +39,17 @@ try {
   const watchCsp = (p) => p.on("console", (m) => { if (/Content Security Policy|Refused to (execute|load|apply)/i.test(m.text())) cspViolations.push(m.text()); });
   watchCsp(page);
   await page.goto(BASE);
-  await login(page, "alice", "alice-dev-password");
+  await login(page, ALICE.user, ALICE.password);
   await page.waitForURL(`${BASE}/select-organization`);
   console.log("✓ alice logged in via OIDC (PKCE) through the BFF");
 
   const cookies = await alice.cookies(BASE);
-  const sid = cookies.find((c) => c.name === "adp_sid");
+  const sid = cookies.find((c) => c.name === SID);
   assert.ok(sid, "session cookie set");
   assert.equal(sid.httpOnly, true);
+  assert.equal(sid.secure, SECURE);
   assert.equal(sid.sameSite, "Lax");
-  assert.ok(!(await page.evaluate(() => document.cookie)).includes("adp_sid"), "session id not readable by JS");
+  assert.ok(!(await page.evaluate(() => document.cookie)).includes(SID), "session id not readable by JS");
   assert.ok(!JSON.stringify(cookies).includes("eyJ"), "no JWT in any cookie");
   console.log("✓ session cookie is HttpOnly/SameSite=Lax and holds no tokens");
   const pageResponse = await page.request.get(`${BASE}/select-organization`);
@@ -85,7 +97,7 @@ try {
   console.log("✓ BFF rejects mutation without CSRF token");
 
   await page.click("nav >> text=Settings");
-  await page.fill("#email", "bob@example.com");
+  await page.fill("#email", BOB.email);
   await page.click("text=Create invitation");
   const link = await page.locator("code").innerText();
   console.log("✓ invitation created");
@@ -95,7 +107,7 @@ try {
   const bob = await bobCtx.newPage();
   watchCsp(bob);
   await bob.goto(link);
-  await login(bob, "bob", "bob-dev-password");
+  await login(bob, BOB.user, BOB.password);
   await bob.waitForURL(/\/invite\//);
   await bob.click("text=Accept invitation");
   await bob.waitForURL(`${BASE}/o/${slug}/overview`);
@@ -119,7 +131,7 @@ try {
   await page.click("text=Sign out");
   await page.waitForURL((u) => !u.pathname.startsWith("/o/"));
   const after = await alice.cookies(BASE);
-  assert.ok(!after.find((c) => c.name === "adp_sid"), "session cookie cleared");
+  assert.ok(!after.find((c) => c.name === SID), "session cookie cleared");
   const status = await page.request.get(`${BASE}/api/v1/me`).then((r) => r.status());
   assert.equal(status, 401);
   console.log("✓ logout destroys the server session");

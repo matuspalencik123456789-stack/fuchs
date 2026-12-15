@@ -45,13 +45,17 @@ async def test_wrong_master_key_cannot_unwrap() -> None:
 
 
 def test_local_provider_forbidden_in_production(monkeypatch: pytest.MonkeyPatch) -> None:
+    from pydantic import ValidationError
+
     from adpilot.core.config import get_settings
 
     monkeypatch.setenv("ADP_ENV", "production")
+    monkeypatch.setenv("ADP_KMS_PROVIDER", "local")  # explicit opt-in must still be refused
     get_settings.cache_clear()
     try:
-        with pytest.raises(RuntimeError):
+        with pytest.raises(ValidationError, match="not allowed"):
             get_settings()
     finally:
         monkeypatch.setenv("ADP_ENV", "ci")
+        monkeypatch.delenv("ADP_KMS_PROVIDER")
         get_settings.cache_clear()

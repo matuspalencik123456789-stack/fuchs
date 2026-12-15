@@ -1,15 +1,43 @@
 data "aws_caller_identity" "current" {}
 data "aws_partition" "current" {}
 
-locals {
-  account_id = data.aws_caller_identity.current.account_id
-  oidc_host  = "token.actions.githubusercontent.com"
-  oidc_arn = var.create_github_oidc_provider ? aws_iam_openid_connect_provider.github[0].arn : (
-    "arn:${data.aws_partition.current.partition}:iam::${local.account_id}:oidc-provider/${local.oidc_host}"
-  )
+module "github_subjects" {
+  source         = "../modules/github_oidc_subjects"
+  owner          = var.github_owner
+  owner_id       = var.github_owner_id
+  repository     = var.github_repository_name
+  repository_id  = var.github_repository_id
+  subject_format = var.github_subject_format
+  trusted_branch = var.trusted_branch
+  environment    = var.staging_environment
 }
 
-# ------------------------------------------------------------------ state storage
+locals {
+  account_id = data.aws_caller_identity.current.account_id
+  partition  = data.aws_partition.current.partition
+  oidc_host  = "token.actions.githubusercontent.com"
+  oidc_arn = var.create_github_oidc_provider ? aws_iam_openid_connect_provider.github[0].arn : (
+    "arn:${local.partition}:iam::${local.account_id}:oidc-provider/${local.oidc_host}"
+  )
+  boundary_name = "adpilot-staging-boundary"
+}
+
+module "policies" {
+  source                  = "../modules/ci_iam_policies"
+  account_id              = local.account_id
+  partition               = local.partition
+  region                  = var.region
+  oidc_provider_arn       = local.oidc_arn
+  branch_subject          = module.github_subjects.branch_subject
+  environment_subject     = module.github_subjects.environment_subject
+  state_bucket_name       = var.state_bucket_name
+  staging_state_key       = var.staging_state_key
+  state_kms_key_arn       = aws_kms_key.state.arn
+  staging_route53_zone_id = var.staging_route53_zone_id
+  boundary_name           = local.boundary_name
+}
+
+# =============================================================== state storage
 resource "aws_kms_key" "state" {
   description             = "ADPILOT Terraform state encryption"
   enable_key_rotation     = true
@@ -42,7 +70,11 @@ resource "aws_s3_bucket_server_side_encryption_configuration" "state" {
       sse_algorithm     = "aws:kms"
       kms_master_key_id = aws_kms_key.state.arn
     }
-    bucket_key_enabled = true
+    # Deliberately OFF: with an S3 Bucket Key the KMS encryption context is the BUCKET ARN,
+    # which would break the CI roles' `kms:EncryptionContext:aws:s3:arn = <bucket>/staging/*`
+    # condition (AWS S3 user guide, "Encryption context"). The state bucket has few requests,
+    # so the Bucket Key's KMS-cost saving is negligible; per-prefix scoping is worth more.
+    bucket_key_enabled = false
   }
 }
 
@@ -76,32 +108,12 @@ resource "aws_s3_bucket_lifecycle_configuration" "state" {
   }
 }
 
-# AVD-AWS-0345 false positive: the only s3:* statement here is a DENY of non-TLS access.
-#trivy:ignore:AVD-AWS-0345
-data "aws_iam_policy_document" "state_bucket" {
-  statement {
-    sid       = "DenyInsecureTransport"
-    effect    = "Deny"
-    actions   = ["s3:*"]
-    resources = [aws_s3_bucket.state.arn, "${aws_s3_bucket.state.arn}/*"]
-    principals {
-      type        = "*"
-      identifiers = ["*"]
-    }
-    condition {
-      test     = "Bool"
-      variable = "aws:SecureTransport"
-      values   = ["false"]
-    }
-  }
-}
-
 resource "aws_s3_bucket_policy" "state" {
   bucket = aws_s3_bucket.state.id
-  policy = data.aws_iam_policy_document.state_bucket.json
+  policy = module.policies.state_bucket
 }
 
-# ------------------------------------------------------------- GitHub Actions OIDC
+# ========================================================= GitHub Actions OIDC
 resource "aws_iam_openid_connect_provider" "github" {
   count          = var.create_github_oidc_provider ? 1 : 0
   url            = "https://${local.oidc_host}"
@@ -110,176 +122,70 @@ resource "aws_iam_openid_connect_provider" "github" {
   thumbprint_list = ["6938fd4d98bab03faadb97b34396831e3780aea1", "1c58a3a8518e8759bf075b76b750d4f2df264fcd"]
 }
 
-data "aws_iam_policy_document" "trust_plan" {
-  statement {
-    actions = ["sts:AssumeRoleWithWebIdentity"]
-    principals {
-      type        = "Federated"
-      identifiers = [local.oidc_arn]
-    }
-    condition {
-      test     = "StringEquals"
-      variable = "${local.oidc_host}:aud"
-      values   = ["sts.amazonaws.com"]
-    }
-    # Plans run on pull requests and on the default branch.
-    condition {
-      test     = "StringLike"
-      variable = "${local.oidc_host}:sub"
-      values = [
-        "repo:${var.github_repository}:pull_request",
-        "repo:${var.github_repository}:ref:refs/heads/main",
-      ]
-    }
-  }
+# ======================================================================== roles
+resource "aws_iam_policy" "staging_boundary" {
+  name        = local.boundary_name
+  path        = "/adpilot/"
+  description = "Maximum permissions for IAM roles created by the ADPILOT staging stack"
+  policy      = module.policies.staging_boundary
 }
 
-data "aws_iam_policy_document" "trust_apply_staging" {
-  statement {
-    actions = ["sts:AssumeRoleWithWebIdentity"]
-    principals {
-      type        = "Federated"
-      identifiers = [local.oidc_arn]
-    }
-    condition {
-      test     = "StringEquals"
-      variable = "${local.oidc_host}:aud"
-      values   = ["sts.amazonaws.com"]
-    }
-    # Only jobs bound to the protected GitHub environment "staging" (required reviewers).
-    condition {
-      test     = "StringEquals"
-      variable = "${local.oidc_host}:sub"
-      values   = ["repo:${var.github_repository}:environment:staging"]
-    }
-  }
-}
-
-data "aws_iam_policy_document" "state_access" {
-  statement {
-    sid       = "StateBucketList"
-    actions   = ["s3:ListBucket"]
-    resources = [aws_s3_bucket.state.arn]
-  }
-  statement {
-    sid       = "StateObjects"
-    actions   = ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"]
-    resources = ["${aws_s3_bucket.state.arn}/*"]
-  }
-  statement {
-    sid       = "StateKey"
-    actions   = ["kms:Encrypt", "kms:Decrypt", "kms:GenerateDataKey", "kms:DescribeKey"]
-    resources = [aws_kms_key.state.arn]
-  }
-}
-
-resource "aws_iam_policy" "state_access" {
-  name   = "adpilot-terraform-state-access"
+resource "aws_iam_policy" "state_plan" {
+  name   = "adpilot-terraform-state-plan"
   path   = "/adpilot/"
-  policy = data.aws_iam_policy_document.state_access.json
+  policy = module.policies.state_plan
 }
 
-# Plan role: read-only on the account + state access (plans also take the state lock).
+resource "aws_iam_policy" "state_apply" {
+  name   = "adpilot-terraform-state-apply"
+  path   = "/adpilot/"
+  policy = module.policies.state_apply
+}
+
+resource "aws_iam_policy" "plan_read" {
+  name   = "adpilot-terraform-plan-read"
+  path   = "/adpilot/"
+  policy = module.policies.plan_read
+}
+
+# Two documents: a single one would exceed IAM's 6,144-character managed-policy limit
+# (asserted in ../modules/ci_iam_policies/tests).
+resource "aws_iam_policy" "apply_staging" {
+  for_each = {
+    resources          = module.policies.apply_resources
+    iam-and-guardrails = module.policies.apply_iam_and_guardrails
+  }
+  name   = "adpilot-terraform-apply-staging-${each.key}"
+  path   = "/adpilot/"
+  policy = each.value
+}
+
 resource "aws_iam_role" "terraform_plan" {
   name                 = "adpilot-gha-terraform-plan"
   path                 = "/adpilot/"
-  assume_role_policy   = data.aws_iam_policy_document.trust_plan.json
+  assume_role_policy   = module.policies.trust_plan
   max_session_duration = 3600
 }
 
-resource "aws_iam_role_policy_attachment" "plan_readonly" {
+resource "aws_iam_role_policy_attachment" "plan" {
+  for_each   = { read = aws_iam_policy.plan_read.arn, state = aws_iam_policy.state_plan.arn }
   role       = aws_iam_role.terraform_plan.name
-  policy_arn = "arn:${data.aws_partition.current.partition}:iam::aws:policy/ReadOnlyAccess"
-}
-
-resource "aws_iam_role_policy_attachment" "plan_state" {
-  role       = aws_iam_role.terraform_plan.name
-  policy_arn = aws_iam_policy.state_access.arn
-}
-
-# Accepted findings on this policy:
-#   AVD-AWS-0345 — s3:* is resource-scoped to arn:aws:s3:::adpilot-* buckets only.
-#   AVD-AWS-0342 — iam:PassRole is limited to role/adpilot/* AND iam:PassedToService ∈ {ecs-tasks, vpc-flow-logs}
-#                  (the scanner does not evaluate conditions).
-# Apply role for staging. Scoped to the services the staging stack uses; IAM writes are
-# limited to the /adpilot/ path. Tighten further after the first apply with IAM Access
-# Analyzer policy generation from CloudTrail (README "Hardening").
-#trivy:ignore:AVD-AWS-0345
-#trivy:ignore:AVD-AWS-0342
-data "aws_iam_policy_document" "apply_staging" {
-  statement {
-    sid = "ManageStagingServices"
-    actions = [
-      "ec2:*", "ecs:*", "ecr:*", "rds:*", "elasticache:*", "kms:*", "secretsmanager:*", "logs:*",
-      "cloudwatch:*", "sns:*", "elasticloadbalancing:*", "acm:*", "route53:*", "wafv2:*", "servicediscovery:*",
-      "application-autoscaling:*", "budgets:*", "events:*",
-    ]
-    resources = ["*"]
-    condition {
-      test     = "StringEquals"
-      variable = "aws:RequestedRegion"
-      values   = [var.region, "us-east-1"] # us-east-1 only for global services (budgets, route53, WAF scope)
-    }
-  }
-  statement {
-    sid       = "ManageAdpilotBuckets" # S3 limited to the project's buckets
-    actions   = ["s3:*"]
-    resources = ["arn:${data.aws_partition.current.partition}:s3:::adpilot-*", "arn:${data.aws_partition.current.partition}:s3:::adpilot-*/*"]
-  }
-  statement {
-    sid       = "PassAdpilotRolesToEcsAndFlowLogs"
-    actions   = ["iam:PassRole"]
-    resources = ["arn:${data.aws_partition.current.partition}:iam::${local.account_id}:role/adpilot/*"]
-    condition {
-      test     = "StringEquals"
-      variable = "iam:PassedToService"
-      values   = ["ecs-tasks.amazonaws.com", "vpc-flow-logs.amazonaws.com"]
-    }
-  }
-  statement {
-    sid = "ManageAdpilotIam"
-    actions = [
-      "iam:CreateRole", "iam:DeleteRole", "iam:UpdateRole", "iam:UpdateAssumeRolePolicy", "iam:TagRole",
-      "iam:UntagRole", "iam:PutRolePolicy", "iam:DeleteRolePolicy", "iam:AttachRolePolicy", "iam:DetachRolePolicy",
-      "iam:CreatePolicy", "iam:DeletePolicy", "iam:CreatePolicyVersion", "iam:DeletePolicyVersion", "iam:TagPolicy",
-      "iam:Get*", "iam:List*",
-    ]
-    resources = [
-      "arn:${data.aws_partition.current.partition}:iam::${local.account_id}:role/adpilot/*",
-      "arn:${data.aws_partition.current.partition}:iam::${local.account_id}:policy/adpilot/*",
-    ]
-  }
-  statement {
-    sid       = "ServiceLinkedRoles"
-    actions   = ["iam:CreateServiceLinkedRole"]
-    resources = ["arn:${data.aws_partition.current.partition}:iam::${local.account_id}:role/aws-service-role/*"]
-  }
-  statement {
-    sid       = "ReadIdentity"
-    actions   = ["sts:GetCallerIdentity", "iam:GetOpenIDConnectProvider", "iam:ListOpenIDConnectProviders"]
-    resources = ["*"]
-  }
-}
-
-resource "aws_iam_policy" "apply_staging" {
-  name   = "adpilot-terraform-apply-staging"
-  path   = "/adpilot/"
-  policy = data.aws_iam_policy_document.apply_staging.json
+  policy_arn = each.value
 }
 
 resource "aws_iam_role" "terraform_apply_staging" {
   name                 = "adpilot-gha-terraform-apply-staging"
   path                 = "/adpilot/"
-  assume_role_policy   = data.aws_iam_policy_document.trust_apply_staging.json
+  assume_role_policy   = module.policies.trust_apply
   max_session_duration = 3600
 }
 
-resource "aws_iam_role_policy_attachment" "apply_staging" {
+resource "aws_iam_role_policy_attachment" "apply" {
+  for_each = {
+    resources          = aws_iam_policy.apply_staging["resources"].arn
+    iam-and-guardrails = aws_iam_policy.apply_staging["iam-and-guardrails"].arn
+    state              = aws_iam_policy.state_apply.arn
+  }
   role       = aws_iam_role.terraform_apply_staging.name
-  policy_arn = aws_iam_policy.apply_staging.arn
-}
-
-resource "aws_iam_role_policy_attachment" "apply_state" {
-  role       = aws_iam_role.terraform_apply_staging.name
-  policy_arn = aws_iam_policy.state_access.arn
+  policy_arn = each.value
 }

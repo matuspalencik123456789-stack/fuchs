@@ -2,7 +2,7 @@
 
 ## 1. Style
 
-* **Modular monolith** (ADR-0001): one Python package `adpilot`, one deployable image, three process roles (`api`, `worker`, `scheduler`).
+* **Modular monolith** (ADR-0001): one Python package `adpilot`, one deployable image, two process roles (`api`, `worker`; periodic tasks run inside workers — spike Q-04).
 * **Module = bounded context slice** with its own models, services, schemas, events and permissions. Modules own their tables; no other module writes them.
 * **Layering inside each module**:
   `api.py` (FastAPI router, HTTP only) → `service.py` (use cases, transactions, authz checks) → `repository.py` (SQLAlchemy queries) → `models.py` (ORM). Pure domain logic (state machines, validators, mappers) in `domain/` with no I/O so it is unit-testable.

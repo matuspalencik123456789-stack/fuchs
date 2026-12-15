@@ -1,6 +1,7 @@
 # ADPILOT — Architecture Documentation (Phase 1)
 
-> Status: **Draft for engineering review** · Verified against external documentation on **2026-11-30** · Phase: architecture & specification only (no application code).
+> Status: Phase 1 architecture (reviewed) **plus the M0 implementation** in this repository · External documentation verified on **2026-11-30**.
+> Implementation status and what is verified where (local/CI vs real AWS): [IMPLEMENTATION_ROADMAP.md §2a](IMPLEMENTATION_ROADMAP.md#2a-m0-status-updated-2026-11-30-m0-finalization). Documents describe the target architecture; where M0 differs, the document says so.
 
 ADPILOT is a multi-tenant, AI-assisted advertising operations SaaS for digital marketing agencies. It analyses a client's business, proposes strategy and creatives, drafts campaigns for Google Ads, Meta Ads and TikTok Ads, publishes **only human-approved** campaigns, synchronises performance, and optimises within **deterministic** budget and permission guardrails.
 
@@ -33,7 +34,7 @@ ADPILOT is a multi-tenant, AI-assisted advertising operations SaaS for digital m
 | — | [REVIEW.md](REVIEW.md) | Phase-end architectural quality review and resolved contradictions |
 | — | [AI_DATA_HANDLING.md](AI_DATA_HANDLING.md) | Interim AI data policy until Q-08 (no customer data to external models) |
 | — | [M1_PLAN.md](M1_PLAN.md) | M1 implementation plan (real model providers) |
-| — | [spikes/](spikes/) | Spike and load-test reports (Q-03, Q-04, queue load test) |
+| — | [spikes/](spikes/) | Spike, load-test and scan reports (Q-03, Q-04, queue load test + staging runbook, Keycloak image findings) |
 | — | [../../infra/terraform/README.md](../../infra/terraform/README.md) | AWS staging infrastructure and runbook |
 | — | [adr/](adr/) | Architecture Decision Records |
 
@@ -60,7 +61,8 @@ ADPILOT is a multi-tenant, AI-assisted advertising operations SaaS for digital m
 | [0017](adr/0017-provider-abstraction.md) | Capability-based advertising provider abstraction | Accepted |
 | [0018](adr/0018-rejected-infrastructure.md) | Rejected/deferred: Kubernetes, Kafka/Redpanda, Neo4j, dedicated vector DB | Accepted |
 | [0019](adr/0019-rds-compatible-role-model.md) | Database role model without BYPASSRLS (Amazon RDS compatible) | Accepted |
-| [0020](adr/0020-ai-data-classification-gate.md) | AI data-classification gate in the model router (enforces Q-08) | Accepted (M1 step 1) |
+| [0020](adr/0020-ai-data-classification-gate.md) | AI data-classification gate in the model router (enforces Q-08) | Accepted — **enforcement planned for M1 step 1, not implemented yet** |
+| [0021](adr/0021-product-name-kampely.md) | Product name "Kampely"; `adpilot` stays the internal code name | Accepted |
 
 ## Conventions used in these documents
 

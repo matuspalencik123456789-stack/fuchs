@@ -46,7 +46,7 @@ flowchart LR
     WEB["Web app<br/>Next.js (SSR + BFF)"]
     API["API service<br/>FastAPI modular monolith"]
     WRK["Worker service<br/>same codebase, job runner"]
-    SCH["Scheduler<br/>(periodic job producer)"]
+    SCH["Periodic tasks<br/>(inside every worker)"]
     PG[("PostgreSQL<br/>OLTP + RLS + job queue")]
     RD[("Redis<br/>rate limits, cache, pub/sub")]
     OBJ[("S3-compatible<br/>object storage")]
@@ -81,7 +81,7 @@ flowchart LR
 
 **Key choices visible in the diagram**
 
-* One backend codebase deployed as three process types (`api`, `worker`, `scheduler`) — a modular monolith (ADR-0001).
+* One backend codebase deployed as two process types (`api`, `worker`) — a modular monolith (ADR-0001). Periodic jobs are produced by every worker (database de-duplicated); there is no separate scheduler process (M0 spike Q-04).
 * PostgreSQL is the system of record **and** the job queue (Procrastinate), so enqueueing a job is transactional with the domain change that caused it (ADR-0005). Redis is auxiliary only (no durable state).
 * All ad platform calls originate from workers through one gateway (ADR-0009); the API process only performs the OAuth code exchange (it can encrypt but never decrypt stored tokens); account discovery runs in workers.
 * The browser never holds API access tokens; the Next.js server acts as a Backend-for-Frontend (ADR-0004, ADR-0014).
