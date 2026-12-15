@@ -163,12 +163,17 @@ still unproven until it runs a real plan in CI (runbook step 8).
 | 17:12 | Observability | 7 log groups (KMS, 7 d / flow logs 30 d) with events; EMF namespace `ADPILOT/Queue` (11 metrics incl. `ActiveWorkers`, `StalledJobs`, `OldestQueuedJobAgeSeconds`); 18 alarms → SNS. `rds-memory` in ALARM since 14:08 (threshold 128 MiB, observed 64–84 MiB free, swap 138→216 MiB) — e-mails delivered |
 | 17:12 | CloudTrail noise | 34 `GenerateDataKey` AccessDenied in 1 h on the **logs** KMS key from `*-exec` and `vpc-flow-logs` roles via `logs.amazonaws.com`; log events are written regardless. Not widened (see open items) |
 
+| 17:16–17:21 | Destroy (same steps as `destroy-staging`, owner login) | deletion protection lifted on RDS + ALB (targeted), `terraform destroy`: **194 destroyed**, state empty |
+| 17:25 | Account after destroy (AWS API) | no ECS cluster, RDS instance/snapshot, cache, ALB, NAT, EIP, VPC endpoint, ENI, EC2, ECR repo, secret, alarm or SNS topic. Kept: state bucket + state KMS key, hosted zone `kampely.my`, the default VPC. Two staging KMS keys pending deletion until 2026-12-22 (no charge). **One leftover**: `/aws/rds/instance/adpilot-staging/postgresql`, created by RDS outside Terraform, with no retention and no KMS. It was empty and deleted by hand; fixed in PR #17 (needs a bootstrap re-apply) |
+| 17:27 | Budget while staging is down | the Terraform budget went with staging → account budget `adpilot-account-monthly` (40 USD, credits excluded, 50/80 % actual + 100 % forecast → alarm e-mail) created; month-to-date spend gross of credits 0.45 USD |
+
 **Open items from window 1** (none critical):
 * **RDS memory**: `db.t4g.micro` is tight for PostgreSQL + Keycloak + app (swap growing). Acceptable for a few-hour window. For longer M1 windows use `db_instance_class = "db.t4g.small"` (≈ +0.5 USD/day). The alarm threshold was deliberately not lowered.
 * **Logs KMS AccessDenied**: find out whether CloudWatch Logs needs the caller to have `kms:GenerateDataKey` (with `kms:ViaService = logs.eu-central-1.amazonaws.com`) or whether this is a harmless fallback. Decide with evidence, not to quiet CloudTrail.
 * **Logout cookie**: re-run the smoke test after PR #16 is deployed.
 * **Stalled-job recovery on AWS** (worker killed mid-job): not exercised; needs a long-running test job.
 * `plan-staging` CI job (plan role) has not run yet.
+* PR #17 (managed RDS log group) needs owner review and a bootstrap re-apply before the next staging apply.
 
 ## 8. Budget model — ~100 USD of AWS credit in total
 The owner's spend limit is the account's ~100 USD credit, not a monthly figure. All numbers are
